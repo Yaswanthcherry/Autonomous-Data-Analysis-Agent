@@ -5,8 +5,43 @@ This enforces Single Responsibility and makes agents independently testable.
 """
 from __future__ import annotations
 
+from enum import Enum
 from typing import Any, Optional
 from pydantic import BaseModel, Field
+
+
+# ── Query routing ──────────────────────────────────────────────────────────────
+
+class QueryRoute(str, Enum):
+    """Tier classification for incoming questions."""
+    FAST_QUERY = "FAST_QUERY"       # Pandas/metadata — <100 ms
+    ANALYSIS = "ANALYSIS"           # Analysis results / EDA context
+    DEEP_ANALYSIS = "DEEP_ANALYSIS" # Full ML pipeline context
+
+
+class QueryRequest(BaseModel):
+    """Incoming question payload for the /query endpoint."""
+    question: str
+    dataset_id: Optional[str] = None
+    session_id: Optional[str] = None
+
+
+class QueryResult(BaseModel):
+    """Unified response from any query tier."""
+    answer: str
+    route: QueryRoute
+    from_cache: bool = False
+    requires_pipeline: bool = False
+    latency_ms: float = 0.0
+    llm_latency_ms: Optional[float] = None
+    data: Optional[dict[str, Any]] = None
+    request_id: Optional[str] = None
+    status: str = "completed"
+    thread_id: Optional[str] = None
+    session_id: Optional[str] = None
+    proposed_action: Optional[dict[str, Any]] = None
+    dataset_version: int = 0
+    charts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # ── Shared primitives ──────────────────────────────────────────────────────────

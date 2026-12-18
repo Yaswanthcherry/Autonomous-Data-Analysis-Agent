@@ -55,3 +55,53 @@ class CleanerAgent:
 
         logger.info(f"[{input_.job_id[:8]}] Cleaning complete: {len(actions)} actions")
         return df_clean, output
+
+    def run_with_envelope(
+        self,
+        df: pd.DataFrame,
+        input_: CleanerInput,
+        *,
+        dataset_id: str = "",
+        dataset_version: int = 0,
+        session_id: str | None = None,
+        correlation_id: str | None = None,
+    ):
+        """Execute cleaning on a copy and return (df_clean, validated AgentMessageEnvelope)."""
+        from app.orchestration.contracts import build_agent_envelope
+
+        try:
+            df_clean, out = self.clean(df.copy(), input_)
+            payload = out.model_dump()
+            evidence = [
+                {
+                    "dataset_id": dataset_id,
+                    "dataset_version": int(dataset_version),
+                    **({"session_id": session_id} if session_id else {}),
+                    "row_count": int(out.original_shape[0]),
+                    "cleaned_rows": int(out.cleaned_shape[0]),
+                    "rows_removed": int(out.rows_removed),
+                }
+            ]
+            env = build_agent_envelope(
+                agent_name="CleanerAgent",
+                task_id=f"clean:{input_.job_id}",
+                status="ok",
+                result=payload,
+                evidence=evidence,
+                errors=[],
+                confidence=1.0,
+                correlation_id=correlation_id,
+            )
+            return df_clean, env
+        except Exception as exc:
+            env = build_agent_envelope(
+                agent_name="CleanerAgent",
+                task_id=f"clean:{input_.job_id}",
+                status="failed",
+                result={},
+                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
+                confidence=0.0,
+                correlation_id=correlation_id,
+            )
+            return df.copy(), env

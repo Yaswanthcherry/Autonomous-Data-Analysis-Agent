@@ -81,3 +81,55 @@ class ProfilerAgent:
         )
 
         return output
+
+    def run_with_envelope(
+        self,
+        df: pd.DataFrame,
+        input_: ProfilerInput,
+        *,
+        dataset_id: str = "",
+        dataset_version: int = 0,
+        session_id: str | None = None,
+        correlation_id: str | None = None,
+    ):
+        """Execute profiling and return a validated `AgentMessageEnvelope`."""
+        from app.orchestration.contracts import build_agent_envelope
+
+        try:
+            out = self.profile(df, input_)
+            payload = out.model_dump()
+            total_nulls = sum(int(c.get("null_count", 0)) for c in payload.get("columns", []))
+            payload["total_nulls"] = total_nulls
+            evidence = [
+                {
+                    "dataset_id": dataset_id,
+                    "dataset_version": int(dataset_version),
+                    **({"session_id": session_id} if session_id else {}),
+                    "row_count": int(out.rows),
+                    "col_count": int(out.cols),
+                    "null_count": total_nulls,
+                    "duplicate_rows": int(out.duplicate_rows),
+                    "columns": [c.name for c in out.columns],
+                }
+            ]
+            return build_agent_envelope(
+                agent_name="ProfilerAgent",
+                task_id=f"profile:{input_.job_id}",
+                status="ok",
+                result=payload,
+                evidence=evidence,
+                errors=[],
+                confidence=1.0,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            return build_agent_envelope(
+                agent_name="ProfilerAgent",
+                task_id=f"profile:{input_.job_id}",
+                status="failed",
+                result={},
+                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
+                confidence=0.0,
+                correlation_id=correlation_id,
+            )

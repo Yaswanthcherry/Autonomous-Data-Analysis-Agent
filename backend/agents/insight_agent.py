@@ -70,3 +70,101 @@ class InsightAgent:
         except Exception as e:
             logger.error(f"[{input_.job_id[:8]}] InsightAgent failed: {e}")
             raise
+
+    def synthesize_with_envelope(
+        self,
+        profile: dict,
+        cleaning: dict,
+        anomalies: dict,
+        eda: dict,
+        model_results: list,
+        input_: InsightInput,
+        *,
+        dataset_id: str = "",
+        dataset_version: int = 0,
+        session_id: str | None = None,
+        correlation_id: str | None = None,
+    ):
+        """
+        Generate insights (via AIService when configured, or grounded deterministic
+        synthesis offline) and emit a validated `AgentMessageEnvelope`.
+        """
+        from app.orchestration.contracts import build_agent_envelope
+        from core.config import settings
+
+        try:
+            used_llm = False
+            fallback_reason: str | None = None
+            if settings.GROQ_API_KEY:
+                try:
+                    out = self.generate(profile, cleaning, anomalies, eda, model_results, input_)
+                    payload = out.model_dump()
+                    confidence = 0.85
+                    used_llm = True
+                except Exception as llm_exc:
+                    logger.warning(
+                        f"[{input_.job_id[:8]}] LLM insights unavailable ({llm_exc}); "
+                        f"falling back to grounded deterministic synthesis"
+                    )
+                    fallback_reason = str(llm_exc)
+
+            if not used_llm:
+                rows = profile.get("rows") or (profile.get("shape") or {}).get("rows")
+                cols = profile.get("cols") or (profile.get("shape") or {}).get("cols")
+                known_task = eda.get("task_type") or (
+                    input_.task_type if input_.task_type not in ("", "exploratory") else ""
+                )
+                known_target = eda.get("target_candidate") or (
+                    input_.target_column if input_.target_column not in ("", "N/A") else ""
+                )
+                findings = (
+                    f"Dataset has {rows} rows and {cols} columns"
+                    + (f"; detected {known_task} structure" if known_task else "")
+                    + (f" with target `{known_target}`." if known_target else ".")
+                )
+                claims: dict = {"rows": rows}
+                if known_task:
+                    claims["task_type"] = known_task
+                if known_target:
+                    claims["target_candidate"] = known_target
+                payload = {
+                    "job_id": input_.job_id,
+                    "findings": findings,
+                    "feature_recommendations": "Inspect skewed and high-cardinality features before modeling.",
+                    "business_insights": findings,
+                    "executive_summary": findings,
+                    "claims": claims,
+                }
+                confidence = 0.7 if fallback_reason else 0.8
+
+            evidence = [
+                {
+                    "dataset_id": dataset_id,
+                    "dataset_version": int(dataset_version),
+                    **({"session_id": session_id} if session_id else {}),
+                    "source": "llm" if used_llm else ("grounded_fallback" if fallback_reason else "grounded_synthesis"),
+                    **({"llm_fallback_reason": fallback_reason} if fallback_reason else {}),
+                    "metric_keys": ["findings", "executive_summary"],
+                }
+            ]
+            return build_agent_envelope(
+                agent_name="InsightAgent",
+                task_id=f"insights:{input_.job_id}",
+                status="ok",
+                result=payload,
+                evidence=evidence,
+                errors=[],
+                confidence=confidence,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            return build_agent_envelope(
+                agent_name="InsightAgent",
+                task_id=f"insights:{input_.job_id}",
+                status="failed",
+                result={},
+                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
+                confidence=0.0,
+                correlation_id=correlation_id,
+            )

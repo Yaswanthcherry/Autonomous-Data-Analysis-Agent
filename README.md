@@ -111,6 +111,32 @@ Each agent has a single responsibility with typed I/O:
 | **InsightAgent** | AI-powered insights | analysis_results | findings, recommendations |
 | **ReportAgent** | PDF generation | analysis_results | PDF file |
 
+### Multi-Agent Coordination & Message Contract (Day 14 — Track B)
+
+LangGraph parallel branches (`ProfilerAgent`, `EDAAgent`, `AnomalyDetector`, `InsightAgent`) communicate via strict Pydantic v2 `AgentMessageEnvelope` records (`extra="forbid"`) defined in `backend/app/orchestration/contracts.py` and verified by `CoordinationLedger` + `resolve_conflicts()` (`backend/app/orchestration/conflict_resolver.py`):
+
+| Field | Type / Constraint | Purpose |
+|---|---|---|
+| `agent_name` | `str` (non-empty) | Producing agent or service branch |
+| `task_id` | `str` (non-empty) | Per-branch task identifier |
+| `status` | `"ok" \| "partial" \| "failed" \| "abstained"` | Per-task outcome status |
+| `result` | `dict[str, Any]` (no DataFrames) | Structured JSON-safe output payload |
+| `evidence` | `list[Any]` (lightweight refs only) | `dataset_id`, `dataset_version`, row/null/metric keys |
+| `errors` | `list[Any]` | Bounded retry/failure diagnostics |
+| `confidence` | `float` in `[0.0, 1.0]` | Self-reported confidence (downgraded on conflicts) |
+| `correlation_id` | `str` (non-empty) | Turn-level correlation trace ID |
+| `timestamp_ms` | `float` (`>= 0.0`) | UTC epoch timestamp in milliseconds |
+
+#### Partial-Failure & Conflict Coordination Matrix
+
+| Scenario | `coordination_status` | Behavior |
+|---|---|---|
+| All parallel branches emit valid, consistent envelopes | `complete` | Full `final_report` synthesized across profiling, EDA, anomaly detection, and insights |
+| One or more branches fail after bounded retries (e.g. `EDAAgent` dtype error) | `degraded_partial` | Healthy branch outputs (`profile`, `anomalies`, `insights`) are preserved; unavailable analyses are explicitly listed in `final_report` |
+| Cross-agent contradiction (`dataset_version` drift, row/null mismatch, or LLM claim vs. deterministic metrics) | `conflict_flagged` | Deterministic metrics override ungrounded LLM claims, confidence is downgraded, and `conflicts_detected` + `review_warnings` are surfaced |
+| Malformed envelope, out-of-range confidence, DataFrame leakage, or `dataset_id`/`session_id` mismatch | `conflict_flagged` | Quarantined into `contract_violations` without mutating shared workflow state |
+| Risky/mutating request (`drop_columns`, `overwrite_dataset`, `train_ml_models`, `export_sensitive_data`) | HITL `pending_approval` | Preserves Day 12 `interrupt()` / `Command(resume=...)` gate and `_v1`/`_v2` versioned copies |
+
 ### Tech Stack
 
 **Backend**

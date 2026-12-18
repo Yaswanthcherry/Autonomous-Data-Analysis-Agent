@@ -25,6 +25,22 @@ class Settings(BaseSettings):
     "http://127.0.0.1:3000",
     ]
 
+    # ── Phase 1: Performance & caching ────────────────────────────────────────
+    # TTL (seconds) for cached dataset metadata and query results in Redis.
+    REDIS_CACHE_TTL: int = 3600          # 1 hour for dataset metadata
+    REDIS_QUERY_CACHE_TTL: int = 600     # 10 minutes for repeated query results
+
+    # Feature flags — set to False in .env to disable without code changes
+    ENABLE_QUERY_ROUTING: bool = True    # Route chat queries through Fast/Analysis/Deep
+    ENABLE_REDIS_CACHE: bool = True      # Cache dataset metadata + query results
+    ENABLE_PARALLEL_PIPELINE: bool = True  # Run charts + initial insights in parallel
+    ENABLE_SSE_PUBSUB: bool = True       # Use Redis pub/sub instead of DB polling for SSE
+
+    # ── Day 12: LangGraph orchestration & checkpointing ───────────────────────
+    CHECKPOINTER_BACKEND: str = "memory"  # "memory" (local dev) | "postgres" (production)
+    CHECKPOINTER_POSTGRES_URI: str = ""   # Optional Postgres DSN for PostgresSaver
+    ENABLE_LANGGRAPH_WORKFLOW: bool = True
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 

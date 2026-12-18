@@ -1,0 +1,67 @@
+{
+  "day": 14,
+  "track": "B",
+  "scenarios": {
+    "1_contract_validation": {
+      "passed": true,
+      "valid_messages_recorded": 1,
+      "violations_quarantined": 3,
+      "violation_types": [
+        "schema_validation_error",
+        "schema_validation_error",
+        "dataframe_in_envelope"
+      ]
+    },
+    "2_conflict_detection_resolution": {
+      "passed": true,
+      "coordination_status": "conflict_flagged",
+      "conflicts_count": 9,
+      "conflict_types": [
+        "dataset_version_drift",
+        "cross_agent_dataset_version_disagreement",
+        "profiling_vs_quality_row_count_mismatch",
+        "profiling_vs_quality_null_count_mismatch",
+        "profiling_vs_quality_duplicate_mismatch",
+        "statistics_vs_insights_task_type_mismatch",
+        "statistics_vs_insights_target_mismatch",
+        "profiling_vs_insights_row_count_mismatch",
+        "profiling_vs_insights_null_claim_mismatch"
+      ],
+      "adjusted_confidences": {
+        "ProfilerAgent": 1.0,
+        "EDAAgent": 1.0,
+        "AnomalyDetector": 0.1,
+        "InsightAgent": 0.1
+      }
+    },
+    "3_partial_failure_coordination": {
+      "passed": true,
+      "status": "partial",
+      "coordination_status": "degraded_partial",
+      "available_analyses": [
+        "profiling",
+        "anomaly_detection",
+        "insights"
+      ],
+      "unavailable_analyses": [
+        "eda"
+      ],
+      "agent_envelope_statuses": {
+        "AnomalyDetector": "ok",
+        "EDAAgent": "failed",
+        "InsightAgent": "ok",
+        "ProfilerAgent": "ok"
+      }
+    },
+    "4_e2e_and_hitl_parity": {
+      "passed": true,
+      "parallel_coordination_status": "complete",
+      "parallel_envelopes": 4,
+      "hitl_paused_status": "pending_approval",
+      "hitl_resumed_status": "completed",
+      "new_dataset_version": 1
+    }
+  },
+  "all_passed": true,
+  "duration_ms": 374.14
+}

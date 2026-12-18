@@ -1,7 +1,15 @@
 """
-Main analysis pipeline Celery task — orchestrates all 13 stages using agent-based architecture
+Main analysis pipeline Celery task — orchestrates all 13 stages using agent-based architecture.
+
+Phase 1 additions:
+- Publishes progress events to Redis pub/sub channel (job:progress:<job_id>) so SSE
+  can stream updates without DB polling.
+- Parallelises Stage 5 (chart generation) and Stage 6 (initial AI insights): both
+  depend only on the EDA output so they run concurrently via ThreadPoolExecutor.
+- Caches dataset metadata in Redis via DatasetContextManager after profiling.
 """
 import asyncio
+import concurrent.futures
 import uuid
 from datetime import datetime, timezone
 import pandas as pd
@@ -50,6 +58,31 @@ def _make_sync_session():
     return Session()
 
 
+def _publish_progress(job_id: str, stage: str, progress: int, status: str = "running") -> None:
+    """
+    Publish a progress event to the Redis pub/sub channel for this job.
+    Called from the Celery worker (sync context) — uses asyncio.run in a thread.
+    Failures are non-fatal: SSE endpoint falls back to DB polling automatically.
+    """
+    if not settings.ENABLE_SSE_PUBSUB:
+        return
+    try:
+        import json
+        import redis as sync_redis  # sync client for Celery worker
+        r = sync_redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1)
+        channel = f"job:progress:{job_id}"
+        payload = json.dumps({
+            "job_id": job_id,
+            "status": status,
+            "current_stage": stage,
+            "progress": progress,
+        })
+        r.publish(channel, payload)
+        r.close()
+    except Exception as exc:
+        logger.debug(f"[{job_id[:8]}] Redis pub/sub publish skipped: {exc}")
+
+
 def _update_job(db, job_id: str, **kwargs):
     from models.analysis import AnalysisJob
     try:
@@ -59,6 +92,11 @@ def _update_job(db, job_id: str, **kwargs):
                 setattr(job, k, v)
             db.commit()
             db.refresh(job)
+            # Publish progress to Redis pub/sub for SSE streaming
+            stage = kwargs.get("current_stage") or (job.current_stage if job else "")
+            progress = kwargs.get("progress") or (job.progress if job else 0)
+            status = kwargs.get("status", "running")
+            _publish_progress(job_id, stage or "", progress or 0, status)
     except Exception as e:
         logger.error(f"[{job_id[:8]}] Failed to update job: {e}")
         db.rollback()
@@ -228,6 +266,17 @@ def run_analysis_pipeline(self, job_id: str, dataset_id: str, file_path: str, fi
                 ds.col_count = profile["cols"]
                 ds.status = "analyzing"
                 db.commit()
+
+            # ── Phase 1: Cache dataset metadata for fast queries ──────
+            if settings.ENABLE_REDIS_CACHE:
+                try:
+                    from services.dataset_context_manager import DatasetContextManager
+                    _run_async(
+                        DatasetContextManager().get_or_build(dataset_id, df, file_path)
+                    )
+                    logger.debug(f"[{job_id[:8]}] Dataset metadata cached in Redis")
+                except Exception as cache_err:
+                    logger.debug(f"[{job_id[:8]}] Metadata caching skipped: {cache_err}")
         except Exception as e:
             logger.error(f"[{job_id[:8]}] Profiling stage failed: {e}")
             _update_job(db, job_id, status="failed", error_message=f"Profiling failed: {str(e)}")
@@ -278,39 +327,54 @@ def run_analysis_pipeline(self, job_id: str, dataset_id: str, file_path: str, fi
             _update_job(db, job_id, status="failed", error_message=f"EDA failed: {str(e)}")
             raise
 
-        # ── Stage 5: Charts ──────────────────────────────────────────
-        logger.info(f"[{job_id[:8]}] Stage: Chart Generation")
+        # ── Stage 5 & 6 (Parallel): Charts + Initial AI Insights ─────
+        # Both depend only on df_clean and eda — safe to run concurrently.
+        # Falls back to sequential execution if parallelism is disabled.
+        logger.info(f"[{job_id[:8]}] Stage: Charts + Initial AI Insights (parallel={settings.ENABLE_PARALLEL_PIPELINE})")
         try:
             _update_job(db, job_id, current_stage="chart_generation", progress=44)
-            viz_agent = VisualizationAgent()
-            viz_input = VisualizationInput(job_id=job_id, task_type=plan.task_type, target_column=plan.target_column or "")
-            viz_output = viz_agent.generate(df_clean, eda, viz_input)
-            charts = [c.model_dump() for c in viz_output.charts]
+
+            def _run_charts():
+                viz_agent = VisualizationAgent()
+                viz_input = VisualizationInput(
+                    job_id=job_id,
+                    task_type=plan.task_type,
+                    target_column=plan.target_column or "",
+                )
+                viz_output = viz_agent.generate(df_clean, eda, viz_input)
+                return [c.model_dump() for c in viz_output.charts]
+
+            def _run_initial_insights():
+                _insight_agent = InsightAgent()
+                _insight_input = InsightInput(
+                    job_id=job_id,
+                    task_type=plan.task_type,
+                    target_column=plan.target_column or "",
+                )
+                out = _insight_agent.generate(profile, cleaning_report, anomalies, eda, [], _insight_input)
+                return out.model_dump()
+
+            if settings.ENABLE_PARALLEL_PIPELINE:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                    future_charts = executor.submit(_run_charts)
+                    future_insights = executor.submit(_run_initial_insights)
+                    charts = future_charts.result()
+                    insights_dict = future_insights.result()
+            else:
+                charts = _run_charts()
+                insights_dict = _run_initial_insights()
+
             _save_charts(db, job_id, charts)
             logger.info(f"[{job_id[:8]}] Chart generation complete: {len(charts)} charts")
-        except Exception as e:
-            logger.error(f"[{job_id[:8]}] Chart generation stage failed: {e}")
-            _update_job(db, job_id, status="failed", error_message=f"Chart generation failed: {str(e)}")
-            raise
 
-        # ── Stage 6-7: Initial Insights ──────────────────────────────
-        logger.info(f"[{job_id[:8]}] Stage: AI Insights (initial)")
-        try:
             _update_job(db, job_id, current_stage="ai_insights", progress=54)
-            insight_agent = InsightAgent()
-            insight_input = InsightInput(
-                job_id=job_id,
-                task_type=plan.task_type,
-                target_column=plan.target_column or "",
-            )
-            insight_output = insight_agent.generate(profile, cleaning_report, anomalies, eda, [], insight_input)
-            insights_dict = insight_output.model_dump()
+            insight_agent = InsightAgent()  # keep reference for stage 10 reuse
             _save_result(db, job_id, "findings", {"text": insights_dict["findings"]})
             _save_result(db, job_id, "feature_recommendations", {"text": insights_dict["feature_recommendations"]})
             logger.info(f"[{job_id[:8]}] Initial insights complete")
         except Exception as e:
-            logger.error(f"[{job_id[:8]}] Initial insights stage failed: {e}")
-            _update_job(db, job_id, status="failed", error_message=f"Initial insights failed: {str(e)}")
+            logger.error(f"[{job_id[:8]}] Charts/Initial insights stage failed: {e}")
+            _update_job(db, job_id, status="failed", error_message=f"Charts/Initial insights failed: {str(e)}")
             raise
 
         # ── Stage 8 & 9: Model Training & Comparison ─────────────────

@@ -73,11 +73,74 @@ export const analysisApi = {
   models: (jobId: string) => api.get(`/analysis/${jobId}/models`),
 };
 
-// ── Chat ──
+// ── Chat & HITL Approval ──
+export interface ProposedAction {
+  action_type: string;
+  risk_category?: string;
+  risk_level?: "high" | "medium" | "low" | string;
+  description: string;
+  target_columns?: string[];
+  sensitive_columns?: string[];
+  affected_rows_estimate?: number | null;
+  creates_versioned_copy?: boolean;
+  requested_prompt?: string;
+}
+
+export type CoordinationStatus = "complete" | "degraded_partial" | "conflict_flagged";
+
+export interface ChatResponse {
+  role: "assistant" | "user";
+  content: string;
+  route: QueryRoute;
+  from_cache: boolean;
+  latency_ms: number;
+  llm_latency_ms: number | null;
+  status?: "completed" | "partial" | "pending_approval" | "rejected" | "abstained" | "failed";
+  coordination_status?: CoordinationStatus;
+  thread_id?: string | null;
+  session_id?: string | null;
+  proposed_action?: ProposedAction | null;
+  dataset_version?: number;
+  charts?: Array<{ title: string; chart_type: string; plotly_json: Record<string, unknown> }>;
+  data?: Record<string, unknown> | null;
+  agent_messages?: Array<Record<string, unknown>>;
+  conflicts_detected?: Array<Record<string, unknown>>;
+  contract_violations?: Array<Record<string, unknown>>;
+  final_report?: Record<string, unknown> | null;
+}
+
 export const chatApi = {
-  send: (jobId: string, message: string) =>
-    api.post(`/chat/${jobId}/message`, { message }),
+  send: (jobId: string, message: string, sessionId?: string) =>
+    api.post<ChatResponse>(`/chat/${jobId}/message`, { message, session_id: sessionId }),
+  resume: (jobId: string, threadId: string, decision: "approved" | "rejected") =>
+    api.post<ChatResponse>(`/chat/${jobId}/resume`, { thread_id: threadId, decision }),
   history: (jobId: string) => api.get(`/chat/${jobId}/history`),
+};
+
+// ── Query (Phase 1: Query Router) ──
+export type QueryRoute = "FAST_QUERY" | "ANALYSIS" | "DEEP_ANALYSIS";
+
+export interface QueryResult {
+  answer: string;
+  route: QueryRoute;
+  from_cache: boolean;
+  requires_pipeline: boolean;
+  latency_ms: number;
+  llm_latency_ms: number | null;
+  data: Record<string, unknown> | null;
+  request_id: string | null;
+  status?: "completed" | "pending_approval" | "rejected";
+  thread_id?: string | null;
+  session_id?: string | null;
+  proposed_action?: ProposedAction | null;
+  dataset_version?: number;
+}
+
+export const queryApi = {
+  ask: (jobId: string, question: string, datasetId?: string, sessionId?: string) =>
+    api.post<QueryResult>(`/query/${jobId}`, { question, dataset_id: datasetId, session_id: sessionId }),
+  resume: (jobId: string, threadId: string, decision: "approved" | "rejected") =>
+    api.post<QueryResult>(`/query/${jobId}/resume`, { thread_id: threadId, decision }),
 };
 
 // ── Reports ──
