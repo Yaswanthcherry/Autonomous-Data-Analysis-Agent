@@ -1,0 +1,239 @@
+{
+  "day": 15,
+  "track": "B",
+  "scenarios": {
+    "1_tool_discovery": {
+      "passed": true,
+      "tools": [
+        {
+          "name": "profile_dataset",
+          "description": "Read-only dataset profiling via ProfilerAgent/DataProfiler. Returns schema, null counts, and aggregate statistics without raw rows.",
+          "input_schema": {
+            "properties": {
+              "dataset_id": {
+                "type": "string"
+              },
+              "dataset_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "authorized_dataset_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "dataset_id"
+            ],
+            "type": "object"
+          },
+          "annotations": {
+            "read_only_hint": true,
+            "destructive_hint": false,
+            "idempotent_hint": true,
+            "open_world_hint": false
+          }
+        },
+        {
+          "name": "run_eda",
+          "description": "Read-only exploratory data analysis via EDAAgent/EDAService. Returns task type, target candidate, correlations, skewness, and cardinality.",
+          "input_schema": {
+            "properties": {
+              "dataset_id": {
+                "type": "string"
+              },
+              "dataset_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "authorized_dataset_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "dataset_id"
+            ],
+            "type": "object"
+          },
+          "annotations": {
+            "read_only_hint": true,
+            "destructive_hint": false,
+            "idempotent_hint": true,
+            "open_world_hint": false
+          }
+        },
+        {
+          "name": "detect_anomalies",
+          "description": "Read-only outlier and anomaly detection via AnomalyDetector (IQR, Z-score, and Isolation Forest).",
+          "input_schema": {
+            "properties": {
+              "dataset_id": {
+                "type": "string"
+              },
+              "dataset_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "authorized_dataset_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "dataset_id"
+            ],
+            "type": "object"
+          },
+          "annotations": {
+            "read_only_hint": true,
+            "destructive_hint": false,
+            "idempotent_hint": true,
+            "open_world_hint": false
+          }
+        },
+        {
+          "name": "propose_cleaning_plan",
+          "description": "Non-mutating dry-run cleaning planner. Evaluates requested operations through detect_risky_operation and flags destructive/risky actions for HITL approval without modifying or creating dataset versions.",
+          "input_schema": {
+            "properties": {
+              "dataset_id": {
+                "type": "string"
+              },
+              "operations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "dataset_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "authorized_dataset_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "dataset_id",
+              "operations"
+            ],
+            "type": "object"
+          },
+          "annotations": {
+            "read_only_hint": true,
+            "destructive_hint": false,
+            "idempotent_hint": true,
+            "open_world_hint": false
+          }
+        }
+      ]
+    },
+    "2_authorized_readonly_calls": {
+      "passed": true,
+      "v0_shape": [
+        30,
+        5
+      ],
+      "v1_shape": [
+        30,
+        4
+      ],
+      "eda_task_type": "classification",
+      "eda_target": "Survived",
+      "iqr_columns": [
+        "PassengerId",
+        "Age",
+        "Survived"
+      ]
+    },
+    "3_dry_run_cleaning_proposal": {
+      "passed": true,
+      "requires_human_approval": true,
+      "risky_operations": [
+        "Drop column Cabin",
+        "Drop rows with missing Age"
+      ],
+      "mutated": false,
+      "files_unchanged": true
+    },
+    "4_access_control_rejection": {
+      "passed": true,
+      "invalid_dataset_id_error": "invalid_dataset_id",
+      "unauthorized_error": "access_denied",
+      "empty_acl_error": "access_denied"
+    }
+  },
+  "audit_log_entries": 9,
+  "all_passed": true,
+  "duration_ms": 29898.29
+}

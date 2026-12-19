@@ -137,6 +137,19 @@ LangGraph parallel branches (`ProfilerAgent`, `EDAAgent`, `AnomalyDetector`, `In
 | Malformed envelope, out-of-range confidence, DataFrame leakage, or `dataset_id`/`session_id` mismatch | `conflict_flagged` | Quarantined into `contract_violations` without mutating shared workflow state |
 | Risky/mutating request (`drop_columns`, `overwrite_dataset`, `train_ml_models`, `export_sensitive_data`) | HITL `pending_approval` | Preserves Day 12 `interrupt()` / `Command(resume=...)` gate and `_v1`/`_v2` versioned copies |
 
+### Model Context Protocol (MCP) Server & Client (Day 15 — Track B)
+
+The backend exposes a stdio MCP server (`backend/app/mcp/analytics_mcp_server.py`) and async client (`backend/app/mcp/analytics_mcp_client.py`) built on `mcp>=1.2.0` (`MCPServer` on `mcp 2.x` with `FastMCP` fallback for `1.x`):
+
+| MCP Tool | Annotations | Backend Module Wrapped | HITL / Safety Boundary |
+|---|---|---|---|
+| `profile_dataset` | `readOnlyHint=True`, `destructiveHint=False`, `idempotentHint=True` | `ProfilerAgent` / `DataProfiler` | Strict `dataset_id` regex + `authorized_dataset_ids` ACL; returns sanitized schema/stats only (no raw DataFrames or credentials) |
+| `run_eda` | `readOnlyHint=True`, `destructiveHint=False`, `idempotentHint=True` | `EDAAgent` / `EDAService` | Read-only task/target/correlation/skewness metadata scoped to `dataset_id` & `dataset_version` |
+| `detect_anomalies` | `readOnlyHint=True`, `destructiveHint=False`, `idempotentHint=True` | `AnomalyDetector` | Read-only IQR, Z-score, and Isolation Forest counts/indices |
+| `propose_cleaning_plan` | `readOnlyHint=True`, `destructiveHint=False`, `idempotentHint=True` | `detect_risky_operation` + `DatasetContextManager` | Strictly non-mutating dry-run; flags risky/destructive ops with `requires_human_approval=True` for Day 12 HITL `interrupt()` / `Command(resume=...)` and never modifies `_v1`/`_v2` files |
+
+- **Stdio & Namespace Isolation**: `backend/app/mcp/__init__.py` guards `sys.path` so `backend/app/mcp` never shadows PyPI `mcp`, and `analytics_mcp_server.py` routes all `loguru` logs and tool stdout strictly to `sys.stderr` so `stdout` carries clean JSON-RPC frames only.
+
 ### Tech Stack
 
 **Backend**
