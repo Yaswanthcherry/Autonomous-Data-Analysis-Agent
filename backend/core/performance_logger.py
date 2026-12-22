@@ -16,6 +16,7 @@ Usage:
         result = await do_work()
     perf_logger.record(request_id, route, t.elapsed_ms, ...)
 """
+
 from __future__ import annotations
 
 import time
@@ -48,7 +49,9 @@ class PerformanceLogger:
             route=rec.route,
             query_route=rec.query_route,
             latency_ms=round(rec.latency_ms, 2),
-            llm_latency_ms=round(rec.llm_latency_ms, 2) if rec.llm_latency_ms is not None else None,
+            llm_latency_ms=(
+                round(rec.llm_latency_ms, 2) if rec.llm_latency_ms is not None else None
+            ),
             cache_hit=rec.cache_hit,
             job_id=rec.job_id,
             user_id=rec.user_id,
@@ -58,8 +61,16 @@ class PerformanceLogger:
             f"[perf] {rec.route} "
             f"route={rec.query_route or '-'} "
             f"latency={rec.latency_ms:.0f}ms "
-            + (f"llm={rec.llm_latency_ms:.0f}ms " if rec.llm_latency_ms is not None else "")
-            + (f"cache={'hit' if rec.cache_hit else 'miss'} " if rec.cache_hit is not None else "")
+            + (
+                f"llm={rec.llm_latency_ms:.0f}ms "
+                if rec.llm_latency_ms is not None
+                else ""
+            )
+            + (
+                f"cache={'hit' if rec.cache_hit else 'miss'} "
+                if rec.cache_hit is not None
+                else ""
+            )
             + (f"job={rec.job_id[:8] if rec.job_id else '-'}")
         )
 

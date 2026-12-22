@@ -6,11 +6,11 @@ Day 12 verification tests:
   (d) Successful resumption after Command(resume="approved") and safe abort on "rejected"
   (e) Versioned dataset copies (original dataset never mutated) & FastAPI HITL endpoints
 """
+
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -31,27 +31,29 @@ from app.orchestration.workflow import (
     run_workflow_turn,
 )
 
-
 # ── Fixtures ───────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def titanic_csv(tmp_path: Path) -> Path:
-    df = pd.DataFrame({
-        "PassengerId": [1, 2, 3, 4, 5, 6],
-        "Survived": [0, 1, 1, 1, 0, 0],
-        "Pclass": [3, 1, 3, 1, 3, 2],
-        "Sex": ["male", "female", "female", "female", "male", "male"],
-        "Age": [22.0, 38.0, 26.0, 35.0, None, 40.0],
-        "Cabin": [None, "C85", None, "C123", None, None],
-        "Email": [
-            "a@example.com",
-            "b@example.com",
-            "c@example.com",
-            "d@example.com",
-            "e@example.com",
-            "f@example.com",
-        ],
-    })
+    df = pd.DataFrame(
+        {
+            "PassengerId": [1, 2, 3, 4, 5, 6],
+            "Survived": [0, 1, 1, 1, 0, 0],
+            "Pclass": [3, 1, 3, 1, 3, 2],
+            "Sex": ["male", "female", "female", "female", "male", "male"],
+            "Age": [22.0, 38.0, 26.0, 35.0, None, 40.0],
+            "Cabin": [None, "C85", None, "C123", None, None],
+            "Email": [
+                "a@example.com",
+                "b@example.com",
+                "c@example.com",
+                "d@example.com",
+                "e@example.com",
+                "f@example.com",
+            ],
+        }
+    )
     p = tmp_path / "titanic.csv"
     df.to_csv(p, index=False)
     return p
@@ -59,11 +61,13 @@ def titanic_csv(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def sales_csv(tmp_path: Path) -> Path:
-    df = pd.DataFrame({
-        "OrderId": [101, 102, 103, 104],
-        "Region": ["East", "West", "East", "West"],
-        "Revenue": [100.0, 250.0, 150.0, 300.0],
-    })
+    df = pd.DataFrame(
+        {
+            "OrderId": [101, 102, 103, 104],
+            "Region": ["East", "West", "East", "West"],
+            "Revenue": [100.0, 250.0, 150.0, 300.0],
+        }
+    )
     p = tmp_path / "sales.csv"
     df.to_csv(p, index=False)
     return p
@@ -77,6 +81,7 @@ def isolated_runner():
 
 
 # ── Checkpointing & Thread Scoping Tests ───────────────────────────────────────
+
 
 def test_checkpointing_memory_saver_and_postgres_hook():
     reset_checkpointer()
@@ -128,7 +133,10 @@ def test_sanitize_schema_metadata_never_retains_raw_rows():
 
 # ── (a) Multi-turn Dataset Context Retention ───────────────────────────────────
 
-def test_multiturn_followup_context_retention(titanic_csv: Path, isolated_runner: AnalysisWorkflowRunner):
+
+def test_multiturn_followup_context_retention(
+    titanic_csv: Path, isolated_runner: AnalysisWorkflowRunner
+):
     # Turn 1: Initial question with dataset bound to session
     r1 = run_workflow_turn(
         session_id="sess-titanic",
@@ -182,6 +190,7 @@ def test_multiturn_followup_context_retention(titanic_csv: Path, isolated_runner
 
 # ── (b) Strict Session Isolation Between Different thread_ids ──────────────────
 
+
 def test_strict_session_isolation_between_threads(
     titanic_csv: Path,
     sales_csv: Path,
@@ -224,13 +233,18 @@ def test_strict_session_isolation_between_threads(
 
     # Checkpointer state snapshots are completely isolated per thread_id
     graph = isolated_runner.get_graph()
-    snap_a = graph.get_state(build_thread_config(session_id="session-alpha", user_id="user-1"))
-    snap_b = graph.get_state(build_thread_config(session_id="session-beta", user_id="user-1"))
+    snap_a = graph.get_state(
+        build_thread_config(session_id="session-alpha", user_id="user-1")
+    )
+    snap_b = graph.get_state(
+        build_thread_config(session_id="session-beta", user_id="user-1")
+    )
     assert snap_a.values["dataset_id"] == "ds-titanic"
     assert snap_b.values["dataset_id"] == "ds-sales"
 
 
 # ── (c) & (d) HITL Interruption, Approval Resume, Rejection Abort & Versioning ──
+
 
 def test_hitl_interrupt_before_destructive_cleaning_and_resume_approved(
     titanic_csv: Path,
@@ -400,15 +414,22 @@ def test_command_resume_direct_on_compiled_graph(
 
 # ── FastAPI Endpoint Integration Tests (Chat, Query, Agent HITL & Memory) ─────
 
+
 @pytest.mark.asyncio
-async def test_fastapi_endpoints_hitl_and_followup_memory(titanic_csv: Path, tmp_path: Path):
+async def test_fastapi_endpoints_hitl_and_followup_memory(
+    titanic_csv: Path, tmp_path: Path
+):
     """
     Verify FastAPI /agent, /chat, and /query endpoints return `pending_approval`
     with `thread_id` + `proposed_action` on interrupt, and execute/abort cleanly
     on `Command(resume=...)` via their /resume endpoints.
     """
     from httpx import AsyncClient, ASGITransport
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+    from sqlalchemy.ext.asyncio import (
+        create_async_engine,
+        async_sessionmaker,
+        AsyncSession,
+    )
     from sqlalchemy.pool import StaticPool
 
     from core.database import Base, get_db
@@ -427,7 +448,9 @@ async def test_fastapi_endpoints_hitl_and_followup_memory(titanic_csv: Path, tmp
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    SessionLocal = async_sessionmaker(
+        engine, class_=AsyncSession, expire_on_commit=False
+    )
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -482,7 +505,9 @@ async def test_fastapi_endpoints_hitl_and_followup_memory(titanic_csv: Path, tmp
     app.dependency_overrides[get_current_user] = _override_user
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as ac:
             # 1. Multi-turn via /api/v1/agent/query
             r1 = await ac.post(
                 "/api/v1/agent/query",
@@ -532,7 +557,10 @@ async def test_fastapi_endpoints_hitl_and_followup_memory(titanic_csv: Path, tmp
             # 3. HITL interrupt + reject via /api/v1/query/{job_id} & /resume
             q1 = await ac.post(
                 f"/api/v1/query/{job_id}",
-                json={"question": "Drop rows with missing values", "session_id": "query-sess-1"},
+                json={
+                    "question": "Drop rows with missing values",
+                    "session_id": "query-sess-1",
+                },
             )
             assert q1.status_code == 200
             qd1 = q1.json()

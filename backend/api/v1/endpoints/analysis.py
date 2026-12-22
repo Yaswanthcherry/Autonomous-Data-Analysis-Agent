@@ -19,7 +19,9 @@ async def start_analysis(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(Dataset).where(Dataset.id == dataset_id, Dataset.owner_id == current_user.id)
+        select(Dataset).where(
+            Dataset.id == dataset_id, Dataset.owner_id == current_user.id
+        )
     )
     dataset = result.scalar_one_or_none()
     if not dataset:
@@ -36,7 +38,9 @@ async def start_analysis(
     await db.refresh(job)
 
     # Trigger Celery task
-    run_analysis_pipeline.delay(job.id, dataset_id, dataset.file_path, dataset.file_type)
+    run_analysis_pipeline.delay(
+        job.id, dataset_id, dataset.file_path, dataset.file_type
+    )
 
     return {"job_id": job.id, "status": "pending"}
 
@@ -81,8 +85,15 @@ async def get_charts(
 ):
     result = await db.execute(select(Chart).where(Chart.job_id == job_id))
     charts = result.scalars().all()
-    return [{"id": c.id, "title": c.title, "chart_type": c.chart_type,
-             "plotly_json": c.plotly_json} for c in charts]
+    return [
+        {
+            "id": c.id,
+            "title": c.title,
+            "chart_type": c.chart_type,
+            "plotly_json": c.plotly_json,
+        }
+        for c in charts
+    ]
 
 
 @router.get("/{job_id}/models")
@@ -93,6 +104,14 @@ async def get_models(
 ):
     result = await db.execute(select(MLModel).where(MLModel.job_id == job_id))
     models_list = result.scalars().all()
-    return [{"id": m.id, "model_name": m.model_name, "task_type": m.task_type,
-             "metrics": m.metrics, "is_best": m.is_best,
-             "feature_importance": m.feature_importance} for m in models_list]
+    return [
+        {
+            "id": m.id,
+            "model_name": m.model_name,
+            "task_type": m.task_type,
+            "metrics": m.metrics,
+            "is_best": m.is_best,
+            "feature_importance": m.feature_importance,
+        }
+        for m in models_list
+    ]

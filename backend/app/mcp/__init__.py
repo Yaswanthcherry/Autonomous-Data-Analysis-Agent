@@ -4,6 +4,7 @@ Namespace-safe MCP integration package (`backend/app/mcp`).
 Guards `sys.path` so `backend/app/` never shadows the PyPI `mcp` SDK
 when `analytics_mcp_server.py` or `analytics_mcp_client.py` is executed directly.
 """
+
 from __future__ import annotations
 
 import sys

@@ -1,6 +1,7 @@
 """
 Error handling utilities — circuit breakers, retries, and exception handling.
 """
+
 import time
 import functools
 from typing import Callable, Type, Tuple, Any
@@ -9,6 +10,7 @@ from loguru import logger
 
 class CircuitBreakerError(Exception):
     """Raised when circuit breaker is open."""
+
     pass
 
 
@@ -90,8 +92,8 @@ def retry(
                     last_exception = e
                     if attempt < max_attempts - 1:
                         logger.warning(
-                            f"Attempt {attempt + 1}/{max_attempts} failed for {func.__name__}: {e}. "
-                            f"Retrying in {current_delay}s..."
+                            f"Attempt {attempt + 1}/{max_attempts} failed for "
+                            f"{func.__name__}: {e}. Retrying in {current_delay}s..."
                         )
                         time.sleep(current_delay)
                         current_delay *= backoff

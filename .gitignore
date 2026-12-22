@@ -26,6 +26,13 @@ node_modules/
 out/
 frontend/.next/
 frontend/node_modules/
+*.tsbuildinfo
+
+# Logs, scratch & generated docs
+*.log
+scratch/
+FINAL_SUMMARY.txt
+project_structure.txt
 
 # Docker
 uploads/

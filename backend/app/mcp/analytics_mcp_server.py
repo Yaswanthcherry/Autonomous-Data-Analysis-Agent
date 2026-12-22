@@ -14,6 +14,7 @@ Security & Protocol Guardrails:
   - `propose_cleaning_plan` is strictly dry-run and flags risky operations for
     Day 12 HITL approval (`requires_human_approval=True`) without mutating files.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -70,22 +71,23 @@ from core.config import settings  # noqa: E402
 from services.anomaly_detector import AnomalyDetector  # noqa: E402
 from services.dataset_context_manager import DatasetContextManager  # noqa: E402
 
-
 _DATASET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 _VERSION_RE = re.compile(r"^v?(\d+)$", re.IGNORECASE)
 _SUPPORTED_EXTENSIONS = (".csv", ".xlsx", ".xls", ".json")
-_FORBIDDEN_CREDENTIAL_KEYS = frozenset({
-    "api_key",
-    "groq_api_key",
-    "openai_api_key",
-    "secret_key",
-    "password",
-    "hashed_password",
-    "database_url",
-    "redis_url",
-    "access_token",
-    "refresh_token",
-})
+_FORBIDDEN_CREDENTIAL_KEYS = frozenset(
+    {
+        "api_key",
+        "groq_api_key",
+        "openai_api_key",
+        "secret_key",
+        "password",
+        "hashed_password",
+        "database_url",
+        "redis_url",
+        "access_token",
+        "refresh_token",
+    }
+)
 
 
 def _make_annotations(
@@ -120,16 +122,18 @@ def _error_envelope(
     dataset_id: str = "",
     dataset_version: Optional[str] = None,
 ) -> dict[str, Any]:
-    return to_python_native({
-        "status": "error",
-        "tool": tool_name,
-        "error_code": error_code,
-        "message": message,
-        "dataset_id": dataset_id,
-        "dataset_version": dataset_version,
-        "read_only": True,
-        "mutated": False,
-    })
+    return to_python_native(
+        {
+            "status": "error",
+            "tool": tool_name,
+            "error_code": error_code,
+            "message": message,
+            "dataset_id": dataset_id,
+            "dataset_version": dataset_version,
+            "read_only": True,
+            "mutated": False,
+        }
+    )
 
 
 def _sanitize_mcp_output(obj: Any) -> Any:
@@ -156,12 +160,17 @@ def _get_datasets_base_dir() -> Path:
     return p.resolve()
 
 
-def _parse_version(dataset_version: Optional[str]) -> tuple[Optional[int], Optional[str]]:
+def _parse_version(
+    dataset_version: Optional[str],
+) -> tuple[Optional[int], Optional[str]]:
     if dataset_version is None or str(dataset_version).strip() == "":
         return None, None
     match = _VERSION_RE.match(str(dataset_version).strip())
     if not match:
-        return None, f"Invalid dataset_version '{dataset_version}'. Expected digits or 'v<N>'."
+        return (
+            None,
+            f"Invalid dataset_version '{dataset_version}'. Expected digits or 'v<N>'.",
+        )
     return int(match.group(1)), None
 
 
@@ -205,7 +214,10 @@ def _check_access(
             return _error_envelope(
                 tool_name=tool_name,
                 error_code="access_denied",
-                message=f"Access denied: dataset_id '{dataset_id}' is not authorized for this session.",
+                message=(
+                    f"Access denied: dataset_id '{dataset_id}' "
+                    "is not authorized for this session."
+                ),
                 dataset_id=dataset_id,
                 dataset_version=dataset_version,
             )
@@ -221,22 +233,30 @@ def _resolve_dataset_file(
 ) -> tuple[Optional[Path], int, Optional[dict[str, Any]]]:
     parsed_ver, ver_err = _parse_version(dataset_version)
     if ver_err is not None:
-        return None, 0, _error_envelope(
-            tool_name=tool_name,
-            error_code="invalid_dataset_version",
-            message=ver_err,
-            dataset_id=dataset_id,
-            dataset_version=dataset_version,
+        return (
+            None,
+            0,
+            _error_envelope(
+                tool_name=tool_name,
+                error_code="invalid_dataset_version",
+                message=ver_err,
+                dataset_id=dataset_id,
+                dataset_version=dataset_version,
+            ),
         )
 
     base_dir = _get_datasets_base_dir()
     if not base_dir.exists():
-        return None, 0, _error_envelope(
-            tool_name=tool_name,
-            error_code="dataset_not_found",
-            message=f"Dataset storage directory does not exist for dataset '{dataset_id}'.",
-            dataset_id=dataset_id,
-            dataset_version=dataset_version,
+        return (
+            None,
+            0,
+            _error_envelope(
+                tool_name=tool_name,
+                error_code="dataset_not_found",
+                message=f"Dataset storage directory does not exist for dataset '{dataset_id}'.",
+                dataset_id=dataset_id,
+                dataset_version=dataset_version,
+            ),
         )
 
     resolved_ver = parsed_ver if parsed_ver is not None else 0
@@ -253,24 +273,32 @@ def _resolve_dataset_file(
         if cand.exists() and cand.is_file():
             resolved = cand.resolve()
             if not resolved.is_relative_to(base_dir):
-                return None, resolved_ver, _error_envelope(
-                    tool_name=tool_name,
-                    error_code="access_denied",
-                    message="Resolved dataset path escapes authorized storage boundary.",
-                    dataset_id=dataset_id,
-                    dataset_version=dataset_version,
+                return (
+                    None,
+                    resolved_ver,
+                    _error_envelope(
+                        tool_name=tool_name,
+                        error_code="access_denied",
+                        message="Resolved dataset path escapes authorized storage boundary.",
+                        dataset_id=dataset_id,
+                        dataset_version=dataset_version,
+                    ),
                 )
             return resolved, resolved_ver, None
 
-    return None, resolved_ver, _error_envelope(
-        tool_name=tool_name,
-        error_code="dataset_not_found",
-        message=(
-            f"Dataset '{dataset_id}' (version v{resolved_ver}) was not found "
-            f"in authorized storage."
+    return (
+        None,
+        resolved_ver,
+        _error_envelope(
+            tool_name=tool_name,
+            error_code="dataset_not_found",
+            message=(
+                f"Dataset '{dataset_id}' (version v{resolved_ver}) was not found "
+                f"in authorized storage."
+            ),
+            dataset_id=dataset_id,
+            dataset_version=f"v{resolved_ver}",
         ),
-        dataset_id=dataset_id,
-        dataset_version=f"v{resolved_ver}",
     )
 
 
@@ -318,15 +346,17 @@ def profile_dataset(
             df = load_dataframe(str(file_path))
             out = ProfilerAgent().profile(df, ProfilerInput(job_id=f"mcp:{dataset_id}"))
             profile_dict = sanitize_schema_metadata(out.model_dump())
-        return _sanitize_mcp_output({
-            "status": "ok",
-            "tool": "profile_dataset",
-            "dataset_id": dataset_id,
-            "dataset_version": f"v{resolved_ver}",
-            "read_only": True,
-            "mutated": False,
-            "profile": profile_dict,
-        })
+        return _sanitize_mcp_output(
+            {
+                "status": "ok",
+                "tool": "profile_dataset",
+                "dataset_id": dataset_id,
+                "dataset_version": f"v{resolved_ver}",
+                "read_only": True,
+                "mutated": False,
+                "profile": profile_dict,
+            }
+        )
     except Exception as exc:
         logger.warning(f"[mcp:profile_dataset] error for {dataset_id}: {exc}")
         return _error_envelope(
@@ -379,15 +409,17 @@ def run_eda(
             df = load_dataframe(str(file_path))
             out = EDAAgent().analyze(df, EDAInput(job_id=f"mcp:{dataset_id}"))
             eda_dict = out.model_dump()
-        return _sanitize_mcp_output({
-            "status": "ok",
-            "tool": "run_eda",
-            "dataset_id": dataset_id,
-            "dataset_version": f"v{resolved_ver}",
-            "read_only": True,
-            "mutated": False,
-            "eda": eda_dict,
-        })
+        return _sanitize_mcp_output(
+            {
+                "status": "ok",
+                "tool": "run_eda",
+                "dataset_id": dataset_id,
+                "dataset_version": f"v{resolved_ver}",
+                "read_only": True,
+                "mutated": False,
+                "eda": eda_dict,
+            }
+        )
     except Exception as exc:
         logger.warning(f"[mcp:run_eda] error for {dataset_id}: {exc}")
         return _error_envelope(
@@ -439,15 +471,17 @@ def detect_anomalies(
         with contextlib.redirect_stdout(sys.stderr):
             df = load_dataframe(str(file_path))
             anomalies = AnomalyDetector().detect(df)
-        return _sanitize_mcp_output({
-            "status": "ok",
-            "tool": "detect_anomalies",
-            "dataset_id": dataset_id,
-            "dataset_version": f"v{resolved_ver}",
-            "read_only": True,
-            "mutated": False,
-            "anomalies": anomalies,
-        })
+        return _sanitize_mcp_output(
+            {
+                "status": "ok",
+                "tool": "detect_anomalies",
+                "dataset_id": dataset_id,
+                "dataset_version": f"v{resolved_ver}",
+                "read_only": True,
+                "mutated": False,
+                "anomalies": anomalies,
+            }
+        )
     except Exception as exc:
         logger.warning(f"[mcp:detect_anomalies] error for {dataset_id}: {exc}")
         return _error_envelope(
@@ -512,7 +546,9 @@ def propose_cleaning_plan(
     try:
         with contextlib.redirect_stdout(sys.stderr):
             df = load_dataframe(str(file_path))
-            meta = sanitize_schema_metadata(DatasetContextManager._build(df, str(file_path)))
+            meta = sanitize_schema_metadata(
+                DatasetContextManager._build(df, str(file_path))
+            )
             schema_columns = meta.get("columns", [])
             row_count = int(meta.get("rows", len(df)))
 
@@ -531,43 +567,49 @@ def propose_cleaning_plan(
                 )
                 if risky is not None:
                     risky_operations.append(op_text)
-                    proposed_actions.append({
-                        **risky,
-                        "requires_human_approval": True,
-                        "target_version_if_approved": f"v{resolved_ver + 1}",
-                    })
+                    proposed_actions.append(
+                        {
+                            **risky,
+                            "requires_human_approval": True,
+                            "target_version_if_approved": f"v{resolved_ver + 1}",
+                        }
+                    )
                 else:
                     safe_operations.append(op_text)
-                    proposed_actions.append({
-                        "action_type": "non_destructive_inspection",
-                        "risk_category": "none",
-                        "risk_level": "low",
-                        "description": f"Safe read-only/preview operation: {op_text}",
-                        "creates_versioned_copy": False,
-                        "requires_human_approval": False,
-                        "requested_prompt": op_text,
-                    })
+                    proposed_actions.append(
+                        {
+                            "action_type": "non_destructive_inspection",
+                            "risk_category": "none",
+                            "risk_level": "low",
+                            "description": f"Safe read-only/preview operation: {op_text}",
+                            "creates_versioned_copy": False,
+                            "requires_human_approval": False,
+                            "requested_prompt": op_text,
+                        }
+                    )
 
         requires_hitl = len(risky_operations) > 0
-        return _sanitize_mcp_output({
-            "status": "ok",
-            "tool": "propose_cleaning_plan",
-            "dataset_id": dataset_id,
-            "dataset_version": f"v{resolved_ver}",
-            "dry_run": True,
-            "read_only": True,
-            "mutated": False,
-            "requires_human_approval": requires_hitl,
-            "risky_operations": risky_operations,
-            "safe_operations": safe_operations,
-            "proposed_actions": proposed_actions,
-            "next_step": (
-                "Submit proposed_actions to the LangGraph HITL approval gate "
-                "(interrupt / Command(resume='approved')) before executing."
-                if requires_hitl
-                else "No risky operations detected; safe to inspect."
-            ),
-        })
+        return _sanitize_mcp_output(
+            {
+                "status": "ok",
+                "tool": "propose_cleaning_plan",
+                "dataset_id": dataset_id,
+                "dataset_version": f"v{resolved_ver}",
+                "dry_run": True,
+                "read_only": True,
+                "mutated": False,
+                "requires_human_approval": requires_hitl,
+                "risky_operations": risky_operations,
+                "safe_operations": safe_operations,
+                "proposed_actions": proposed_actions,
+                "next_step": (
+                    "Submit proposed_actions to the LangGraph HITL approval gate "
+                    "(interrupt / Command(resume='approved')) before executing."
+                    if requires_hitl
+                    else "No risky operations detected; safe to inspect."
+                ),
+            }
+        )
     except Exception as exc:
         logger.warning(f"[mcp:propose_cleaning_plan] error for {dataset_id}: {exc}")
         return _error_envelope(

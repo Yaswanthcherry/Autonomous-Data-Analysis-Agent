@@ -1,10 +1,11 @@
 """
 User profile & admin management endpoints
 """
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 from typing import Optional
 from core.database import get_db
 from core.dependencies import get_current_user, require_role
@@ -40,11 +41,17 @@ async def update_me(
         current_user.full_name = body.full_name
     if body.password:
         if len(body.password) < 6:
-            raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+            raise HTTPException(
+                status_code=400, detail="Password must be at least 6 characters"
+            )
         current_user.hashed_password = hash_password(body.password)
     await db.commit()
     await db.refresh(current_user)
-    return {"id": current_user.id, "email": current_user.email, "full_name": current_user.full_name}
+    return {
+        "id": current_user.id,
+        "email": current_user.email,
+        "full_name": current_user.full_name,
+    }
 
 
 @router.get("/", dependencies=[Depends(require_role("admin"))])
@@ -52,8 +59,14 @@ async def list_users(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).order_by(User.created_at.desc()))
     users = result.scalars().all()
     return [
-        {"id": u.id, "email": u.email, "full_name": u.full_name,
-         "role": u.role, "is_active": u.is_active, "created_at": u.created_at}
+        {
+            "id": u.id,
+            "email": u.email,
+            "full_name": u.full_name,
+            "role": u.role,
+            "is_active": u.is_active,
+            "created_at": u.created_at,
+        }
         for u in users
     ]
 
@@ -66,7 +79,9 @@ async def update_role(
 ):
     valid_roles = {"admin", "analyst", "viewer"}
     if role not in valid_roles:
-        raise HTTPException(status_code=400, detail=f"Role must be one of {valid_roles}")
+        raise HTTPException(
+            status_code=400, detail=f"Role must be one of {valid_roles}"
+        )
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:

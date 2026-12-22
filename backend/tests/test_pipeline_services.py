@@ -1,6 +1,7 @@
 """
 Integration-style tests for the full service pipeline (no DB, no Celery)
 """
+
 import pandas as pd
 import numpy as np
 import pytest
@@ -20,15 +21,19 @@ def rich_df():
     """Realistic mixed dataset for pipeline testing."""
     np.random.seed(0)
     n = 300
-    df = pd.DataFrame({
-        "age": np.random.randint(18, 70, n).astype(float),
-        "income": np.random.normal(55000, 20000, n),
-        "credit_score": np.random.randint(300, 850, n).astype(float),
-        "num_loans": np.random.poisson(2, n).astype(float),
-        "region": np.random.choice(["North", "South", "East", "West"], n),
-        "employment": np.random.choice(["Full-time", "Part-time", "Self-employed"], n),
-        "defaulted": np.random.choice([0, 1], n, p=[0.85, 0.15]),
-    })
+    df = pd.DataFrame(
+        {
+            "age": np.random.randint(18, 70, n).astype(float),
+            "income": np.random.normal(55000, 20000, n),
+            "credit_score": np.random.randint(300, 850, n).astype(float),
+            "num_loans": np.random.poisson(2, n).astype(float),
+            "region": np.random.choice(["North", "South", "East", "West"], n),
+            "employment": np.random.choice(
+                ["Full-time", "Part-time", "Self-employed"], n
+            ),
+            "defaulted": np.random.choice([0, 1], n, p=[0.85, 0.15]),
+        }
+    )
     # Inject some nulls
     df.loc[df.sample(frac=0.05).index, "age"] = np.nan
     df.loc[df.sample(frac=0.03).index, "credit_score"] = np.nan
@@ -106,20 +111,22 @@ def test_full_pipeline_regression():
     """Run pipeline on a regression dataset."""
     np.random.seed(42)
     n = 200
-    df = pd.DataFrame({
-        "sqft": np.random.randint(800, 4000, n).astype(float),
-        "bedrooms": np.random.randint(1, 6, n).astype(float),
-        "bathrooms": np.random.randint(1, 4, n).astype(float),
-        "age_years": np.random.randint(0, 50, n).astype(float),
-        "neighborhood": np.random.choice(["A", "B", "C"], n),
-        "price": np.random.normal(350000, 100000, n),
-    })
+    df = pd.DataFrame(
+        {
+            "sqft": np.random.randint(800, 4000, n).astype(float),
+            "bedrooms": np.random.randint(1, 6, n).astype(float),
+            "bathrooms": np.random.randint(1, 4, n).astype(float),
+            "age_years": np.random.randint(0, 50, n).astype(float),
+            "neighborhood": np.random.choice(["A", "B", "C"], n),
+            "price": np.random.normal(350000, 100000, n),
+        }
+    )
 
     cleaner = DataCleaner()
     df_clean, _ = cleaner.clean(df.copy())
 
     eda_svc = EDAService()
-    eda = eda_svc.analyze(df_clean)
+    eda_svc.analyze(df_clean)
 
     ml_svc = MLService()
     results = ml_svc.train(df_clean, "regression", "price")
@@ -135,16 +142,22 @@ def test_anomaly_empty_numeric():
     df = pd.DataFrame({"cat": ["a", "b", "c", "d"]})
     detector = AnomalyDetector()
     result = detector.detect(df)
-    assert result == {"method": "none", "anomalies": []}
+    assert result == {
+        "iqr": {},
+        "zscore": {},
+        "isolation_forest": {"count": 0, "pct": 0, "indices": []},
+    }
 
 
 def test_profiler_dtypes():
     """Profiler correctly categorises numeric, categorical, datetime columns."""
-    df = pd.DataFrame({
-        "num": [1.0, 2.0, 3.0],
-        "cat": ["x", "y", "z"],
-        "dt": pd.to_datetime(["2024-01-01", "2024-06-01", "2024-12-01"]),
-    })
+    df = pd.DataFrame(
+        {
+            "num": [1.0, 2.0, 3.0],
+            "cat": ["x", "y", "z"],
+            "dt": pd.to_datetime(["2024-01-01", "2024-06-01", "2024-12-01"]),
+        }
+    )
     profile = DataProfiler().profile(df)
     kinds = {c["name"]: c["kind"] for c in profile["columns"]}
     assert kinds["num"] == "numeric"

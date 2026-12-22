@@ -6,6 +6,7 @@ and Query Router can answer simple questions without reading the file.
 
 Cache key: RedisCache.dataset_meta_key(dataset_id)
 """
+
 from __future__ import annotations
 
 import os
@@ -118,7 +119,9 @@ class DatasetContextManager:
             "file_size_bytes": file_size_bytes,
             "duplicate_rows": duplicate_rows,
             "total_nulls": total_nulls,
-            "null_pct_overall": round(total_nulls / (rows * cols) * 100, 2) if rows * cols > 0 else 0.0,
+            "null_pct_overall": (
+                round(total_nulls / (rows * cols) * 100, 2) if rows * cols > 0 else 0.0
+            ),
             "memory_mb": round(df.memory_usage(deep=True).sum() / 1_048_576, 3),
             "numeric_cols": numeric_cols,
             "categorical_cols": categorical_cols,

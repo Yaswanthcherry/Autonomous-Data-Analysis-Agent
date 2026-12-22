@@ -9,6 +9,7 @@ Executes and records results for:
 
 Saves results to `<repo_root>/scratch/benchmark_day14_track_b_results.json`.
 """
+
 from __future__ import annotations
 
 import json
@@ -26,31 +27,36 @@ REPO_ROOT = BACKEND_DIR.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from agents.insight_agent import InsightAgent
-from app.memory.analysis_memory import AnalysisMemory
-from app.orchestration.conflict_resolver import resolve_conflicts
-from app.orchestration.contracts import CoordinationLedger, build_agent_envelope
-from app.orchestration.subgraphs import ParallelAnalysisToolkit
-from app.orchestration.workflow import (
+from agents.insight_agent import InsightAgent  # noqa: E402
+from app.memory.analysis_memory import AnalysisMemory  # noqa: E402
+from app.orchestration.conflict_resolver import resolve_conflicts  # noqa: E402
+from app.orchestration.contracts import (  # noqa: E402
+    CoordinationLedger,
+    build_agent_envelope,
+)
+from app.orchestration.subgraphs import ParallelAnalysisToolkit  # noqa: E402
+from app.orchestration.workflow import (  # noqa: E402
     AnalysisWorkflowRunner,
     resume_workflow_turn,
     run_workflow_turn,
 )
-from services.anomaly_detector import AnomalyDetector
-from services.data_profiler import DataProfiler
-from services.eda_service import EDAService
+from services.anomaly_detector import AnomalyDetector  # noqa: E402
+from services.data_profiler import DataProfiler  # noqa: E402
+from services.eda_service import EDAService  # noqa: E402
 
 
 def _create_sample_dataset(tmp_dir: Path) -> Path:
     np.random.seed(14)
     n = 36
-    df = pd.DataFrame({
-        "PassengerId": list(range(1, n + 1)),
-        "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
-        "Age": [24.0 + (i % 14) for i in range(n - 2)] + [None, 135.0],
-        "Fare": [12.0 + i * 3.0 for i in range(n)],
-        "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
-    })
+    df = pd.DataFrame(
+        {
+            "PassengerId": list(range(1, n + 1)),
+            "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
+            "Age": [24.0 + (i % 14) for i in range(n - 2)] + [None, 135.0],
+            "Fare": [12.0 + i * 3.0 for i in range(n)],
+            "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
+        }
+    )
     csv_path = tmp_dir / "sample_titanic_day14.csv"
     df.to_csv(csv_path, index=False)
     return csv_path
@@ -71,17 +77,23 @@ def run_benchmark() -> dict:
         task_id="bench-prof",
         status="ok",
         result={"rows": 36, "cols": 5},
-        evidence=[{"dataset_id": "ds-bench", "session_id": "sess-bench", "dataset_version": 0}],
+        evidence=[
+            {"dataset_id": "ds-bench", "session_id": "sess-bench", "dataset_version": 0}
+        ],
         confidence=0.98,
         correlation_id="corr-bench",
     )
     v_ok, _ = ledger.record(valid)
     bad_missing_ok, _ = ledger.record({"agent_name": "ProfilerAgent"})
     bad_conf_ok, _ = ledger.record({**valid.model_dump(), "confidence": 1.8})
-    bad_df_ok, _ = ledger.record({**valid.model_dump(), "evidence": [pd.DataFrame({"x": [1]})]})
+    bad_df_ok, _ = ledger.record(
+        {**valid.model_dump(), "evidence": [pd.DataFrame({"x": [1]})]}
+    )
 
     results["scenarios"]["1_contract_validation"] = {
-        "passed": bool(v_ok and not bad_missing_ok and not bad_conf_ok and not bad_df_ok),
+        "passed": bool(
+            v_ok and not bad_missing_ok and not bad_conf_ok and not bad_df_ok
+        ),
         "valid_messages_recorded": len(ledger.messages),
         "violations_quarantined": len(ledger.contract_violations),
         "violation_types": [v["violation_type"] for v in ledger.contract_violations],
@@ -121,7 +133,11 @@ def run_benchmark() -> dict:
         status="ok",
         result={
             "findings": "Regression problem with zero nulls.",
-            "claims": {"task_type": "regression", "target_candidate": "Fare", "rows": 120},
+            "claims": {
+                "task_type": "regression",
+                "target_candidate": "Fare",
+                "rows": 120,
+            },
         },
         evidence=[{"dataset_id": "ds-bench", "dataset_version": 1}],
         confidence=0.90,
@@ -141,7 +157,9 @@ def run_benchmark() -> dict:
         ),
         "coordination_status": conflict_report.coordination_status,
         "conflicts_count": len(conflict_report.conflicts_detected),
-        "conflict_types": [c["conflict_type"] for c in conflict_report.conflicts_detected],
+        "conflict_types": [
+            c["conflict_type"] for c in conflict_report.conflicts_detected
+        ],
         "adjusted_confidences": conflict_report.adjusted_confidences,
     }
 
@@ -185,7 +203,9 @@ def run_benchmark() -> dict:
             "status": degraded_res["status"],
             "coordination_status": degraded_res["coordination_status"],
             "available_analyses": degraded_res["final_report"]["available_analyses"],
-            "unavailable_analyses": degraded_res["final_report"]["unavailable_analyses"],
+            "unavailable_analyses": degraded_res["final_report"][
+                "unavailable_analyses"
+            ],
             "agent_envelope_statuses": {
                 m["agent_name"]: m["status"] for m in degraded_res["agent_messages"]
             },

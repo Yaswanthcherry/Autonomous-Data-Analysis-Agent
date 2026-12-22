@@ -5,6 +5,7 @@ Provides deterministic, bounded retry limits and structured diagnostic error
 records so transient tool/node failures recover cleanly or degrade gracefully
 without crashing the graph state or causing infinite loops.
 """
+
 from __future__ import annotations
 
 import time
@@ -30,6 +31,7 @@ DEFAULT_RETRYABLE_EXCEPTIONS: tuple[type[Exception], ...] = (
 
 class RetryConfig(BaseModel):
     """Configuration governing bounded node retries."""
+
     max_retries: int = Field(default=2, ge=0, le=5)
     base_delay_seconds: float = Field(default=0.01, ge=0.0, le=5.0)
     backoff_multiplier: float = Field(default=2.0, ge=1.0, le=5.0)
@@ -69,15 +71,17 @@ def execute_with_bounded_retry(
             is_retryable = isinstance(exc, retryable_exceptions)
             can_retry = is_retryable and (attempt < max_attempts)
 
-            retry_events.append({
-                "node": node_name,
-                "attempt": attempt,
-                "max_attempts": max_attempts,
-                "error_type": type(exc).__name__,
-                "error": str(exc),
-                "retryable": is_retryable,
-                "will_retry": can_retry,
-            })
+            retry_events.append(
+                {
+                    "node": node_name,
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "retryable": is_retryable,
+                    "will_retry": can_retry,
+                }
+            )
 
             if can_retry:
                 logger.warning(
@@ -103,10 +107,14 @@ def execute_with_bounded_retry(
             return None, retry_events, error_record
 
     # Unreachable defensively
-    return None, retry_events, {
-        "node": node_name,
-        "error_type": "UnknownError",
-        "message": "Bounded retry loop exited unexpectedly",
-        "attempts": max_attempts,
-        "recoverable": False,
-    }
+    return (
+        None,
+        retry_events,
+        {
+            "node": node_name,
+            "error_type": "UnknownError",
+            "message": "Bounded retry loop exited unexpectedly",
+            "attempts": max_attempts,
+            "recoverable": False,
+        },
+    )

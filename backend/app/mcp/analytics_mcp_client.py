@@ -5,6 +5,7 @@ Connects to `analytics_mcp_server.py` over `stdio_client` + `ClientSession`,
 supports both `mcp` 2.x (snake_case) and 1.x (camelCase) tool schemas/annotations,
 enforces bounded timeouts, and maintains a structured audit log.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -33,7 +34,6 @@ if _BACKEND_DIR not in sys.path:
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.stdio import StdioServerParameters, stdio_client  # noqa: E402
 
-
 _DEFAULT_SERVER_SCRIPT = str(_THIS_FILE.parent / "analytics_mcp_server.py")
 
 
@@ -57,10 +57,18 @@ def _normalize_tool_descriptor(tool: Any) -> dict[str, Any]:
     annotations = None
     if ann is not None:
         annotations = {
-            "read_only_hint": bool(_get_attr(ann, "read_only_hint", "readOnlyHint", default=False)),
-            "destructive_hint": bool(_get_attr(ann, "destructive_hint", "destructiveHint", default=False)),
-            "idempotent_hint": bool(_get_attr(ann, "idempotent_hint", "idempotentHint", default=False)),
-            "open_world_hint": bool(_get_attr(ann, "open_world_hint", "openWorldHint", default=False)),
+            "read_only_hint": bool(
+                _get_attr(ann, "read_only_hint", "readOnlyHint", default=False)
+            ),
+            "destructive_hint": bool(
+                _get_attr(ann, "destructive_hint", "destructiveHint", default=False)
+            ),
+            "idempotent_hint": bool(
+                _get_attr(ann, "idempotent_hint", "idempotentHint", default=False)
+            ),
+            "open_world_hint": bool(
+                _get_attr(ann, "open_world_hint", "openWorldHint", default=False)
+            ),
         }
     return {
         "name": _get_attr(tool, "name", default=""),
@@ -75,7 +83,11 @@ def _extract_call_payload(result: Any) -> dict[str, Any]:
     is_error = bool(_get_attr(result, "is_error", "isError", default=False))
     structured = _get_attr(result, "structured_content", "structuredContent")
     if isinstance(structured, dict):
-        if "result" in structured and len(structured) == 1 and isinstance(structured["result"], dict):
+        if (
+            "result" in structured
+            and len(structured) == 1
+            and isinstance(structured["result"], dict)
+        ):
             payload = dict(structured["result"])
         else:
             payload = dict(structured)
@@ -175,7 +187,9 @@ class AnalyticsMCPClient:
                 stack.enter_async_context(stdio_client(params)),
                 timeout=self.timeout_seconds,
             )
-            session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
+            session = await stack.enter_async_context(
+                ClientSession(read_stream, write_stream)
+            )
             await asyncio.wait_for(session.initialize(), timeout=self.timeout_seconds)
             self._exit_stack = stack
             self._session = session
@@ -195,13 +209,15 @@ class AnalyticsMCPClient:
         res = await asyncio.wait_for(session.list_tools(), timeout=self.timeout_seconds)
         raw_tools = _get_attr(res, "tools", default=[]) or []
         normalized = [_normalize_tool_descriptor(t) for t in raw_tools]
-        self.audit_log.append({
-            "action": "list_tools",
-            "tool_count": len(normalized),
-            "tool_names": [t["name"] for t in normalized],
-            "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
-            "status": "ok",
-        })
+        self.audit_log.append(
+            {
+                "action": "list_tools",
+                "tool_count": len(normalized),
+                "tool_names": [t["name"] for t in normalized],
+                "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
+                "status": "ok",
+            }
+        )
         return normalized
 
     async def call_tool(
@@ -233,15 +249,17 @@ class AnalyticsMCPClient:
                 "message": str(exc),
             }
 
-        self.audit_log.append({
-            "action": "call_tool",
-            "tool": name,
-            "dataset_id": args.get("dataset_id"),
-            "dataset_version": args.get("dataset_version"),
-            "status": payload.get("status", "unknown"),
-            "error_code": payload.get("error_code"),
-            "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
-        })
+        self.audit_log.append(
+            {
+                "action": "call_tool",
+                "tool": name,
+                "dataset_id": args.get("dataset_id"),
+                "dataset_version": args.get("dataset_version"),
+                "status": payload.get("status", "unknown"),
+                "error_code": payload.get("error_code"),
+                "latency_ms": round((time.perf_counter() - started) * 1000.0, 2),
+            }
+        )
         return payload
 
     async def profile_dataset(

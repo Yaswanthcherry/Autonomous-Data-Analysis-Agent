@@ -6,6 +6,7 @@ DataFrame-leakage prevention, bounded confidence enforcement, and an immutable-s
 `CoordinationLedger` that isolates malformed or mismatched envelopes into explicit
 `contract_violations` without mutating corrupted state.
 """
+
 from __future__ import annotations
 
 import math
@@ -17,7 +18,6 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.memory.analysis_memory import to_python_native
-
 
 AgentStatus = Literal["ok", "partial", "failed", "abstained"]
 
@@ -51,6 +51,7 @@ class AgentMessageEnvelope(BaseModel):
     Enforces lightweight evidence references (never raw pandas DataFrames)
     and bounded confidence in [0.0, 1.0].
     """
+
     model_config = ConfigDict(extra="forbid")
 
     agent_name: str = Field(..., min_length=1)
@@ -61,7 +62,9 @@ class AgentMessageEnvelope(BaseModel):
     errors: list[Any] = Field(default_factory=list)
     confidence: float
     correlation_id: str = Field(..., min_length=1)
-    timestamp_ms: float = Field(default_factory=lambda: round(time.time() * 1000.0, 3), ge=0.0)
+    timestamp_ms: float = Field(
+        default_factory=lambda: round(time.time() * 1000.0, 3), ge=0.0
+    )
 
     @field_validator("agent_name", "task_id", "correlation_id", mode="before")
     @classmethod
@@ -86,7 +89,9 @@ class AgentMessageEnvelope(BaseModel):
         if not isinstance(val, dict):
             raise ValueError("result must be a dictionary")
         if _contains_dataframe(val):
-            raise ValueError("result must not contain raw pandas DataFrame or Series objects")
+            raise ValueError(
+                "result must not contain raw pandas DataFrame or Series objects"
+            )
         return to_python_native(val)
 
     @field_validator("evidence", mode="before")
@@ -95,7 +100,9 @@ class AgentMessageEnvelope(BaseModel):
         if not isinstance(val, list):
             raise ValueError("evidence must be a list of lightweight references")
         if _contains_dataframe(val):
-            raise ValueError("evidence must not contain raw pandas DataFrame or Series objects")
+            raise ValueError(
+                "evidence must not contain raw pandas DataFrame or Series objects"
+            )
         return to_python_native(val)
 
     @field_validator("errors", mode="before")
@@ -138,9 +145,7 @@ def build_agent_envelope(
         confidence=confidence,
         correlation_id=correlation_id or str(uuid.uuid4()),
         timestamp_ms=(
-            timestamp_ms
-            if timestamp_ms is not None
-            else round(time.time() * 1000.0, 3)
+            timestamp_ms if timestamp_ms is not None else round(time.time() * 1000.0, 3)
         ),
     )
 
@@ -286,9 +291,11 @@ class CoordinationLedger:
         return [to_python_native(m.model_dump()) for m in self.messages]
 
     def summary(self) -> dict[str, Any]:
-        return to_python_native({
-            "valid_count": len(self.messages),
-            "violation_count": len(self.contract_violations),
-            "agents_reported": [m.agent_name for m in self.messages],
-            "statuses": {m.agent_name: m.status for m in self.messages},
-        })
+        return to_python_native(
+            {
+                "valid_count": len(self.messages),
+                "violation_count": len(self.contract_violations),
+                "agents_reported": [m.agent_name for m in self.messages],
+                "statuses": {m.agent_name: m.status for m in self.messages},
+            }
+        )

@@ -10,6 +10,7 @@ Responsibilities (Single Responsibility: visualization only):
 
 Returns Plotly JSON for each chart.
 """
+
 from __future__ import annotations
 
 import pandas as pd
@@ -25,7 +26,9 @@ class VisualizationAgent:
     Maintains single responsibility while providing agent interface.
     """
 
-    def generate(self, df: pd.DataFrame, eda: dict, input_: VisualizationInput) -> VisualizationOutput:
+    def generate(
+        self, df: pd.DataFrame, eda: dict, input_: VisualizationInput
+    ) -> VisualizationOutput:
         logger.info(f"[{input_.job_id[:8]}] VisualizationAgent generating charts")
 
         # Use existing service for core logic

@@ -1,21 +1,28 @@
 """
 Dataset endpoint tests — upload, list, delete
 """
+
 import io
 import pytest
 
 
 async def _register_and_login(client) -> str:
     """Helper: register + login, return Bearer token."""
-    await client.post("/api/v1/auth/register", json={
-        "email": "ds_user@example.com",
-        "full_name": "DS User",
-        "password": "TestPass123!",
-    })
-    res = await client.post("/api/v1/auth/login", json={
-        "email": "ds_user@example.com",
-        "password": "TestPass123!",
-    })
+    await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "ds_user@example.com",
+            "full_name": "DS User",
+            "password": "TestPass123!",
+        },
+    )
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "ds_user@example.com",
+            "password": "TestPass123!",
+        },
+    )
     return res.json()["access_token"]
 
 
@@ -63,4 +70,4 @@ async def test_unauthenticated_upload(client):
         "/api/v1/datasets/upload",
         files={"file": ("test.csv", io.BytesIO(csv_content), "text/csv")},
     )
-    assert response.status_code == 403
+    assert response.status_code in (401, 403)

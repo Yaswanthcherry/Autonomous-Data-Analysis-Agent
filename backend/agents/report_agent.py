@@ -9,6 +9,7 @@ Responsibilities (Single Responsibility: reporting only):
 
 Uses ReportLab for PDF generation.
 """
+
 from __future__ import annotations
 
 from loguru import logger
@@ -23,9 +24,18 @@ class ReportAgent:
     Maintains single responsibility while providing agent interface.
     """
 
-    def generate(self, profile: dict, cleaning: dict, eda: dict, model_results: list,
-                 findings: str, feature_recs: str, insights: str, summary: str,
-                 input_: ReportInput) -> ReportOutput:
+    def generate(
+        self,
+        profile: dict,
+        cleaning: dict,
+        eda: dict,
+        model_results: list,
+        findings: str,
+        feature_recs: str,
+        insights: str,
+        summary: str,
+        input_: ReportInput,
+    ) -> ReportOutput:
         logger.info(f"[{input_.job_id[:8]}] ReportAgent generating PDF")
 
         # Use existing service for core logic

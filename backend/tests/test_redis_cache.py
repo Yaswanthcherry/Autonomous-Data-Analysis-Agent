@@ -5,14 +5,15 @@ without a real Redis server (unit tests, not integration tests).
 Integration tests that require a live Redis are marked @pytest.mark.integration
 and skipped by default.
 """
+
 import json
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import AsyncMock
 
 from services.redis_cache import RedisCache
 
-
 # ── Fixtures ───────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def mock_redis():
@@ -30,6 +31,7 @@ def cache_with_mock(mock_redis):
 
 
 # ── get() ──────────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_get_cache_hit(cache_with_mock, mock_redis):
@@ -63,6 +65,7 @@ async def test_get_redis_error_returns_none(cache_with_mock, mock_redis):
 
 # ── set() ──────────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_set_success(cache_with_mock, mock_redis):
     mock_redis.set.return_value = True
@@ -81,6 +84,7 @@ async def test_set_uses_default_ttl(cache_with_mock, mock_redis):
     await cache_with_mock.set("k", "v")
     _, kwargs = mock_redis.set.call_args
     from core.config import settings
+
     assert kwargs.get("ex") == settings.REDIS_CACHE_TTL
 
 
@@ -89,6 +93,7 @@ async def test_set_serialises_non_json_types(cache_with_mock, mock_redis):
     """datetime and numpy-like objects get str() via default=str."""
     mock_redis.set.return_value = True
     import datetime
+
     ok = await cache_with_mock.set("k", {"dt": datetime.datetime(2024, 1, 1)})
     assert ok is True
 
@@ -101,6 +106,7 @@ async def test_set_redis_error_returns_false(cache_with_mock, mock_redis):
 
 
 # ── delete() ──────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_delete_success(cache_with_mock, mock_redis):
@@ -118,6 +124,7 @@ async def test_delete_error_returns_false(cache_with_mock, mock_redis):
 
 
 # ── exists() ──────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_exists_true(cache_with_mock, mock_redis):
@@ -139,6 +146,7 @@ async def test_exists_error_returns_false(cache_with_mock, mock_redis):
 
 # ── publish() ─────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_publish_serialises_payload(cache_with_mock, mock_redis):
     mock_redis.publish = AsyncMock()
@@ -159,6 +167,7 @@ async def test_publish_error_is_swallowed(cache_with_mock, mock_redis):
 
 # ── Key helpers ───────────────────────────────────────────────────────────────
 
+
 def test_dataset_meta_key():
     key = RedisCache.dataset_meta_key("abc-123")
     assert key == "ds:meta:abc-123"
@@ -175,6 +184,7 @@ def test_job_channel():
 
 
 # ── Round-trip get/set ────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_round_trip(cache_with_mock, mock_redis):
@@ -199,11 +209,15 @@ async def test_round_trip(cache_with_mock, mock_redis):
 
 # ── Integration marker (skipped unless REDIS_URL is live) ─────────────────────
 
+
 @pytest.mark.integration
-@pytest.mark.skipif(True, reason="Requires a live Redis server. Run with: pytest -m integration")
+@pytest.mark.skipif(
+    True, reason="Requires a live Redis server. Run with: pytest -m integration"
+)
 @pytest.mark.asyncio
 async def test_live_redis_ping():
     """Requires a real Redis server. Run with: pytest -m integration"""
     from services.redis_cache import cache as live_cache
+
     result = await live_cache.client.ping()
     assert result is True

@@ -14,6 +14,7 @@ validates envelopes, detects/resolves cross-agent conflicts via
 `resolve_conflicts()`, preserves healthy outputs on partial failures
 (`coordination_status="degraded_partial"`), and synthesizes `final_report`.
 """
+
 from __future__ import annotations
 
 import operator
@@ -40,6 +41,7 @@ from services.eda_service import EDAService
 
 class ParallelAnalysisState(TypedDict, total=False):
     """Merge-safe state schema for the parallel data-quality & analysis subgraph."""
+
     session_id: str
     thread_id: str
     user_id: Optional[str]
@@ -167,7 +169,9 @@ def build_parallel_analysis_subgraph(
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
 
         def _op():
-            df = load_dataframe(state["active_file_path"], state.get("file_type") or None)
+            df = load_dataframe(
+                state["active_file_path"], state.get("file_type") or None
+            )
             return tools.profiler.profile(df)
 
         result, retries, err = execute_with_bounded_retry(
@@ -175,7 +179,11 @@ def build_parallel_analysis_subgraph(
             _op,
             max_retries=max_retries,
         )
-        sanitized = sanitize_schema_metadata(to_python_native(result)) if result is not None else None
+        sanitized = (
+            sanitize_schema_metadata(to_python_native(result))
+            if result is not None
+            else None
+        )
         if sanitized is not None:
             shape = sanitized.get("shape") or {}
             total_nulls = sum(
@@ -198,7 +206,11 @@ def build_parallel_analysis_subgraph(
                         "col_count": shape.get("cols"),
                         "null_count": total_nulls,
                         "duplicate_rows": sanitized.get("duplicate_rows", 0),
-                        "columns": [c.get("name") for c in (sanitized.get("columns") or []) if isinstance(c, dict)],
+                        "columns": [
+                            c.get("name")
+                            for c in (sanitized.get("columns") or [])
+                            if isinstance(c, dict)
+                        ],
                     }
                 ],
                 errors=[],
@@ -241,7 +253,9 @@ def build_parallel_analysis_subgraph(
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
 
         def _op():
-            df = load_dataframe(state["active_file_path"], state.get("file_type") or None)
+            df = load_dataframe(
+                state["active_file_path"], state.get("file_type") or None
+            )
             return tools.eda_service.analyze(df)
 
         result, retries, err = execute_with_bounded_retry(
@@ -307,12 +321,18 @@ def build_parallel_analysis_subgraph(
         row_meta: dict[str, Any] = {}
 
         def _op():
-            df = load_dataframe(state["active_file_path"], state.get("file_type") or None)
+            df = load_dataframe(
+                state["active_file_path"], state.get("file_type") or None
+            )
             row_meta["row_count"] = int(df.shape[0])
             row_meta["null_count"] = int(df.isna().sum().sum())
             row_meta["duplicate_rows"] = int(df.duplicated().sum())
             res = tools.anomaly_detector.detect(df)
-            iso_err = (res or {}).get("isolation_forest", {}).get("error") if isinstance(res, dict) else None
+            iso_err = (
+                (res or {}).get("isolation_forest", {}).get("error")
+                if isinstance(res, dict)
+                else None
+            )
             if iso_err and not (res.get("iqr") or res.get("zscore")):
                 raise RuntimeError(iso_err)
             return res
@@ -337,7 +357,9 @@ def build_parallel_analysis_subgraph(
                         "row_count": row_meta.get("row_count"),
                         "null_count": row_meta.get("null_count"),
                         "duplicate_rows": row_meta.get("duplicate_rows"),
-                        "isolation_forest_count": ((native_anom.get("isolation_forest") or {}).get("count", 0)),
+                        "isolation_forest_count": (
+                            (native_anom.get("isolation_forest") or {}).get("count", 0)
+                        ),
                     }
                 ],
                 errors=[],
@@ -382,8 +404,14 @@ def build_parallel_analysis_subgraph(
 
         def _op():
             # Build lightweight metadata context without dumping raw rows
-            if not schema_meta and state.get("active_file_path") and os.path.exists(state["active_file_path"]):
-                df = load_dataframe(state["active_file_path"], state.get("file_type") or None)
+            if (
+                not schema_meta
+                and state.get("active_file_path")
+                and os.path.exists(state["active_file_path"])
+            ):
+                df = load_dataframe(
+                    state["active_file_path"], state.get("file_type") or None
+                )
                 prof_ctx = {
                     "rows": int(df.shape[0]),
                     "cols": int(df.shape[1]),
@@ -524,8 +552,16 @@ def build_parallel_analysis_subgraph(
         cols = shape.get("cols", "N/A")
         task_type = (eda or {}).get("task_type", "unknown")
         target = (eda or {}).get("target_candidate", "N/A")
-        skewed = [s.get("column") for s in (eda or {}).get("skewed_columns", []) if isinstance(s, dict)]
-        high_card = [h.get("column") for h in (eda or {}).get("high_cardinality_columns", []) if isinstance(h, dict)]
+        skewed = [
+            s.get("column")
+            for s in (eda or {}).get("skewed_columns", [])
+            if isinstance(s, dict)
+        ]
+        high_card = [
+            h.get("column")
+            for h in (eda or {}).get("high_cardinality_columns", [])
+            if isinstance(h, dict)
+        ]
         iso_count = ((anomalies or {}).get("isolation_forest") or {}).get("count", 0)
         iqr_outliers = sum(
             int(v.get("count", 0))
@@ -534,7 +570,8 @@ def build_parallel_analysis_subgraph(
         )
 
         summary_lines = [
-            f"### Parallel Analysis Summary ({status} | coordination={resolution.coordination_status})",
+            "### Parallel Analysis Summary "
+            f"({status} | coordination={resolution.coordination_status})",
             f"- **Branches completed:** {', '.join(branches) if branches else 'none'}",
         ]
         if profile is not None:
@@ -554,9 +591,12 @@ def build_parallel_analysis_subgraph(
                 f"{iso_count} Isolation Forest anomalous rows"
             )
         if insights is not None:
-            summary_lines.append(
-                f"- **Insights:** {insights.get('findings') or insights.get('executive_summary') or 'Generated'}"
+            ins_text = (
+                insights.get("findings")
+                or insights.get("executive_summary")
+                or "Generated"
             )
+            summary_lines.append(f"- **Insights:** {ins_text}")
         if unavailable_analyses:
             summary_lines.append(
                 f"- **Unavailable analyses:** {', '.join(unavailable_analyses)}"
@@ -570,44 +610,51 @@ def build_parallel_analysis_subgraph(
             err_desc = "; ".join(f"{e.get('node')}: {e.get('message')}" for e in errors)
             summary_lines.append(f"- **Diagnostics / Partial Errors:** {err_desc}")
 
-        final_report = to_python_native({
-            "coordination_status": resolution.coordination_status,
-            "execution_status": status,
-            "dataset_id": dataset_id,
-            "dataset_version": dataset_version,
-            "available_analyses": available_analyses,
-            "unavailable_analyses": unavailable_analyses,
-            "canonical_facts": resolution.canonical_facts,
-            "adjusted_confidences": resolution.adjusted_confidences,
-            "conflicts_detected": resolution.conflicts_detected,
-            "contract_violations": all_violations,
-            "review_warnings": resolution.review_warnings,
-            "summary": "\n".join(summary_lines),
-        })
-
-        aggregated = to_python_native({
-            "analysis": "parallel_multi_agent",
-            "branches_completed": branches,
-            "coordination_status": resolution.coordination_status,
-            "profile": profile,
-            "eda": eda,
-            "anomalies": anomalies,
-            "insights": insights,
-            "final_report": final_report,
-            "conflicts_detected": resolution.conflicts_detected,
-            "contract_violations": all_violations,
-            "adjusted_confidences": resolution.adjusted_confidences,
-            "errors": errors,
-            "retry_events": retries,
-            "retries_performed": len([r for r in retries if r.get("will_retry")]),
-        })
-
-        logger.info(
-            f"[parallel_subgraph] status={status} coordination={resolution.coordination_status} "
-            f"branches={branches} conflicts={len(resolution.conflicts_detected)} errors={len(errors)}"
+        final_report = to_python_native(
+            {
+                "coordination_status": resolution.coordination_status,
+                "execution_status": status,
+                "dataset_id": dataset_id,
+                "dataset_version": dataset_version,
+                "available_analyses": available_analyses,
+                "unavailable_analyses": unavailable_analyses,
+                "canonical_facts": resolution.canonical_facts,
+                "adjusted_confidences": resolution.adjusted_confidences,
+                "conflicts_detected": resolution.conflicts_detected,
+                "contract_violations": all_violations,
+                "review_warnings": resolution.review_warnings,
+                "summary": "\n".join(summary_lines),
+            }
         )
 
-        # Preserve validated messages via Overwrite so aggregate_parallel_results reflects final ledger
+        aggregated = to_python_native(
+            {
+                "analysis": "parallel_multi_agent",
+                "branches_completed": branches,
+                "coordination_status": resolution.coordination_status,
+                "profile": profile,
+                "eda": eda,
+                "anomalies": anomalies,
+                "insights": insights,
+                "final_report": final_report,
+                "conflicts_detected": resolution.conflicts_detected,
+                "contract_violations": all_violations,
+                "adjusted_confidences": resolution.adjusted_confidences,
+                "errors": errors,
+                "retry_events": retries,
+                "retries_performed": len([r for r in retries if r.get("will_retry")]),
+            }
+        )
+
+        logger.info(
+            f"[parallel_subgraph] status={status} "
+            f"coordination={resolution.coordination_status} "
+            f"branches={branches} conflicts={len(resolution.conflicts_detected)} "
+            f"errors={len(errors)}"
+        )
+
+        # Preserve validated messages via Overwrite so
+        # aggregate_parallel_results reflects the final ledger.
         return {
             "route": "DEEP_ANALYSIS",
             "status": status,

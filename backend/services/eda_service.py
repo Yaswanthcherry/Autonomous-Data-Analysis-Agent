@@ -1,6 +1,7 @@
 """
 EDA service — correlation, distributions, target analysis
 """
+
 import pandas as pd
 import numpy as np
 from loguru import logger
@@ -26,18 +27,29 @@ class EDAService:
         for col in num_df.columns:
             skew = float(num_df[col].skew())
             if abs(skew) > 1:
-                eda["skewed_columns"].append({"column": col, "skewness": round(skew, 3)})
+                eda["skewed_columns"].append(
+                    {"column": col, "skewness": round(skew, 3)}
+                )
 
         # High cardinality
         cat_df = df.select_dtypes(include="object")
         for col in cat_df.columns:
             if cat_df[col].nunique() > 50:
-                eda["high_cardinality_columns"].append({
-                    "column": col, "unique_count": int(cat_df[col].nunique())
-                })
+                eda["high_cardinality_columns"].append(
+                    {"column": col, "unique_count": int(cat_df[col].nunique())}
+                )
 
         # Target candidate (last column or column named target/label/class)
-        target_keywords = {"target", "label", "class", "outcome", "y", "result", "churn", "status"}
+        target_keywords = {
+            "target",
+            "label",
+            "class",
+            "outcome",
+            "y",
+            "result",
+            "churn",
+            "status",
+        }
         candidates = [c for c in df.columns if c.lower() in target_keywords]
         if candidates:
             target = candidates[0]

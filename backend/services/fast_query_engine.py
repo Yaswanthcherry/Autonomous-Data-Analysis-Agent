@@ -4,6 +4,7 @@ or live DataFrame computation, bypassing the full agent pipeline entirely.
 
 Response time target: <100ms for cached metadata, <500ms for live computation.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +12,6 @@ import re
 from typing import Any, Optional
 
 import pandas as pd
-from loguru import logger
 
 from services.dataset_context_manager import DatasetContextManager
 from services.redis_cache import cache
@@ -63,7 +63,7 @@ class FastQueryEngine:
                 }
 
         # ── Dispatch ───────────────────────────────────────────────────────────
-        result = _dispatch(question, meta,df)
+        result = _dispatch(question, meta, df)
         result["from_cache"] = False
 
         # Cache for repeated identical questions
@@ -73,6 +73,7 @@ class FastQueryEngine:
 
 # ── Dispatcher ─────────────────────────────────────────────────────────────────
 
+
 def _dispatch(
     question: str,
     meta: dict[str, Any],
@@ -81,33 +82,35 @@ def _dispatch(
     q = question.strip().lower()
     # Order matters — more specific handlers first to avoid over-matching by shape handler
     handlers = [
-    _handle_group_analysis,  # NEW - must come before generic handlers
-    _handle_columns,
-    _handle_dtypes,
-    _handle_missing,
-    _handle_duplicates,
-    _handle_memory,
-    _handle_value_counts,
-    _handle_unique,
-    _handle_mean,
-    _handle_sum,
-    _handle_min,
-    _handle_max,
-    _handle_median,
-    _handle_std,
-    _handle_sample,
-    _handle_shape,
-]
+        _handle_group_analysis,  # NEW - must come before generic handlers
+        _handle_columns,
+        _handle_dtypes,
+        _handle_missing,
+        _handle_duplicates,
+        _handle_memory,
+        _handle_value_counts,
+        _handle_unique,
+        _handle_mean,
+        _handle_sum,
+        _handle_min,
+        _handle_max,
+        _handle_median,
+        _handle_std,
+        _handle_sample,
+        _handle_shape,
+    ]
     for handler in handlers:
         if handler == _handle_group_analysis:
             result = handler(q, meta, df)
         else:
-                result = handler(q, meta)
+            result = handler(q, meta)
         if result is not None:
             return result
 
     # Fallback — describe numeric columns generically
     return _handle_describe(q, meta)
+
+
 def _handle_group_analysis(
     q: str,
     meta: dict[str, Any],
@@ -195,26 +198,17 @@ def _handle_group_analysis(
             "survived",
         ]
 
-        if (
-            any(word in q for word in age_keywords)
-            and any(word in q for word in survival_keywords)
+        if any(word in q for word in age_keywords) and any(
+            word in q for word in survival_keywords
         ):
 
             temp = df[[age_col, target_col]].copy()
 
-            temp[age_col] = pd.to_numeric(
-                temp[age_col],
-                errors="coerce"
-            )
+            temp[age_col] = pd.to_numeric(temp[age_col], errors="coerce")
 
-            temp[target_col] = pd.to_numeric(
-                temp[target_col],
-                errors="coerce"
-            )
+            temp[target_col] = pd.to_numeric(temp[target_col], errors="coerce")
 
-            temp = temp.dropna(
-                subset=[age_col, target_col]
-            )
+            temp = temp.dropna(subset=[age_col, target_col])
 
             if temp.empty:
                 return _ok(
@@ -252,11 +246,7 @@ def _handle_group_analysis(
             )
 
             grouped = (
-                temp
-                .groupby(
-                    "age_group",
-                    observed=True
-                )[target_col]
+                temp.groupby("age_group", observed=True)[target_col]
                 .agg(
                     survival_rate="mean",
                     count="count",
@@ -264,9 +254,7 @@ def _handle_group_analysis(
                 .reset_index()
             )
 
-            grouped["survival_percentage"] = (
-                grouped["survival_rate"] * 100
-            ).round(2)
+            grouped["survival_percentage"] = (grouped["survival_rate"] * 100).round(2)
 
             grouped = grouped.sort_values(
                 "survival_rate",
@@ -287,12 +275,8 @@ def _handle_group_analysis(
                         "survival_percentage",
                     ]
                 ].to_dict("records"),
-                "highest_survival_group": str(
-                    best["age_group"]
-                ),
-                "highest_survival_rate": float(
-                    best["survival_percentage"]
-                ),
+                "highest_survival_group": str(best["age_group"]),
+                "highest_survival_rate": float(best["survival_percentage"]),
             }
 
             lines = []
@@ -305,9 +289,7 @@ def _handle_group_analysis(
                 )
 
             answer = (
-                f"### Survival rate by age group\n\n"
-                + "\n".join(lines)
-                + "\n\n"
+                "### Survival rate by age group\n\n" + "\n".join(lines) + "\n\n"
                 f"**Highest survival rate:** "
                 f"{best['age_group']} "
                 f"({best['survival_percentage']:.2f}%)."
@@ -320,10 +302,14 @@ def _handle_group_analysis(
 
     return None
 
+
 # ── Individual handlers ────────────────────────────────────────────────────────
 
+
 def _handle_shape(q: str, meta: dict) -> Optional[dict]:
-    if not re.search(r"\b(shape|size|row|column|record|sample|observation|how many|count)\b", q):
+    if not re.search(
+        r"\b(shape|size|row|column|record|sample|observation|how many|count)\b", q
+    ):
         return None
     rows, cols = meta["rows"], meta["cols"]
     if re.search(r"\b(row|record|sample|observation)\b", q):
@@ -366,14 +352,21 @@ def _handle_missing(q: str, meta: dict) -> Optional[dict]:
     ]
     total = meta["total_nulls"]
     if total == 0:
-        return _ok("No missing values found in the dataset. ✓", {"total_nulls": 0, "columns": []})
+        return _ok(
+            "No missing values found in the dataset. ✓",
+            {"total_nulls": 0, "columns": []},
+        )
     lines = "\n".join(
         f"- `{r['column']}`: {r['null_count']:,} ({r['null_pct']}%)"
         for r in cols_with_nulls
     )
     return _ok(
         f"**{total:,} missing values** across {len(cols_with_nulls)} columns:\n{lines}",
-        {"total_nulls": total, "null_pct_overall": meta["null_pct_overall"], "columns": cols_with_nulls},
+        {
+            "total_nulls": total,
+            "null_pct_overall": meta["null_pct_overall"],
+            "columns": cols_with_nulls,
+        },
     )
 
 
@@ -403,7 +396,11 @@ def _handle_mean(q: str, meta: dict) -> Optional[dict]:
     if col:
         val = col["stats"].get("mean")
         return _ok(
-            f"Mean of `{col['name']}`: **{val:,.4f}**" if val is not None else f"`{col['name']}` has no numeric mean.",
+            (
+                f"Mean of `{col['name']}`: **{val:,.4f}**"
+                if val is not None
+                else f"`{col['name']}` has no numeric mean."
+            ),
             {"column": col["name"], "mean": val},
         )
     # All numeric columns
@@ -426,7 +423,11 @@ def _handle_sum(q: str, meta: dict) -> Optional[dict]:
     if col and col["kind"] == "numeric":
         val = col["stats"].get("sum")
         return _ok(
-            f"Sum of `{col['name']}`: **{val:,.4f}**" if val is not None else f"`{col['name']}` has no numeric sum.",
+            (
+                f"Sum of `{col['name']}`: **{val:,.4f}**"
+                if val is not None
+                else f"`{col['name']}` has no numeric sum."
+            ),
             {"column": col["name"], "sum": val},
         )
     return None
@@ -442,7 +443,11 @@ def _handle_min(q: str, meta: dict) -> Optional[dict]:
             f"Minimum of `{col['name']}`: **{val}**",
             {"column": col["name"], "min": val},
         )
-    results = {c["name"]: c["stats"].get("min") for c in meta["columns"] if c["kind"] == "numeric"}
+    results = {
+        c["name"]: c["stats"].get("min")
+        for c in meta["columns"]
+        if c["kind"] == "numeric"
+    }
     lines = "\n".join(f"- `{k}`: {v}" for k, v in results.items())
     return _ok(f"Minimum values:\n{lines}", {"mins": results})
 
@@ -457,7 +462,11 @@ def _handle_max(q: str, meta: dict) -> Optional[dict]:
             f"Maximum of `{col['name']}`: **{val}**",
             {"column": col["name"], "max": val},
         )
-    results = {c["name"]: c["stats"].get("max") for c in meta["columns"] if c["kind"] == "numeric"}
+    results = {
+        c["name"]: c["stats"].get("max")
+        for c in meta["columns"]
+        if c["kind"] == "numeric"
+    }
     lines = "\n".join(f"- `{k}`: {v}" for k, v in results.items())
     return _ok(f"Maximum values:\n{lines}", {"maxes": results})
 
@@ -469,10 +478,18 @@ def _handle_median(q: str, meta: dict) -> Optional[dict]:
     if col and col["kind"] == "numeric":
         val = col["stats"].get("median")
         return _ok(
-            f"Median of `{col['name']}`: **{val:,.4f}**" if val is not None else f"`{col['name']}` has no numeric median.",
+            (
+                f"Median of `{col['name']}`: **{val:,.4f}**"
+                if val is not None
+                else f"`{col['name']}` has no numeric median."
+            ),
             {"column": col["name"], "median": val},
         )
-    results = {c["name"]: c["stats"].get("median") for c in meta["columns"] if c["kind"] == "numeric"}
+    results = {
+        c["name"]: c["stats"].get("median")
+        for c in meta["columns"]
+        if c["kind"] == "numeric"
+    }
     lines = "\n".join(
         f"- `{k}`: {v:,.4f}" if v is not None else f"- `{k}`: N/A"
         for k, v in results.items()
@@ -487,10 +504,18 @@ def _handle_std(q: str, meta: dict) -> Optional[dict]:
     if col and col["kind"] == "numeric":
         val = col["stats"].get("std")
         return _ok(
-            f"Std deviation of `{col['name']}`: **{val:,.4f}**" if val is not None else f"N/A",
+            (
+                f"Std deviation of `{col['name']}`: **{val:,.4f}**"
+                if val is not None
+                else "N/A"
+            ),
             {"column": col["name"], "std": val},
         )
-    results = {c["name"]: c["stats"].get("std") for c in meta["columns"] if c["kind"] == "numeric"}
+    results = {
+        c["name"]: c["stats"].get("std")
+        for c in meta["columns"]
+        if c["kind"] == "numeric"
+    }
     lines = "\n".join(
         f"- `{k}`: {v:,.4f}" if v is not None else f"- `{k}`: N/A"
         for k, v in results.items()
@@ -511,6 +536,7 @@ def _handle_unique(q: str, meta: dict) -> Optional[dict]:
     results = {c["name"]: c["unique_count"] for c in meta["columns"]}
     lines = "\n".join(f"- `{k}`: {v:,}" for k, v in results.items())
     return _ok(f"Unique value counts per column:\n{lines}", {"unique_counts": results})
+
 
 def _handle_value_counts(q: str, meta: dict) -> Optional[dict]:
     if not re.search(r"\b(value.?counts?|frequenc|top\s+\d+|most common)\b", q):
@@ -558,11 +584,18 @@ def _handle_describe(q: str, meta: dict) -> dict:
         f"{len(meta['numeric_cols'])} numeric, "
         f"{len(meta['categorical_cols'])} categorical, "
         f"{len(meta['datetime_cols'])} datetime columns.",
-        {"summary": numeric_summary, "meta": {k: meta[k] for k in ["rows", "cols", "total_nulls", "duplicate_rows", "memory_mb"]}},
+        {
+            "summary": numeric_summary,
+            "meta": {
+                k: meta[k]
+                for k in ["rows", "cols", "total_nulls", "duplicate_rows", "memory_mb"]
+            },
+        },
     )
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
+
 
 def _extract_column(question: str, meta: dict) -> Optional[dict]:
     """

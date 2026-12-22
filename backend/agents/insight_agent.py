@@ -9,9 +9,9 @@ Responsibilities (Single Responsibility: insights only):
 
 Uses OpenAI GPT-4o for natural language generation.
 """
+
 from __future__ import annotations
 
-import pandas as pd
 from loguru import logger
 
 from agents.schemas import InsightInput, InsightOutput
@@ -24,8 +24,15 @@ class InsightAgent:
     Maintains single responsibility while providing agent interface.
     """
 
-    def generate(self, profile: dict, cleaning: dict, anomalies: dict, eda: dict,
-                 model_results: list, input_: InsightInput) -> InsightOutput:
+    def generate(
+        self,
+        profile: dict,
+        cleaning: dict,
+        anomalies: dict,
+        eda: dict,
+        model_results: list,
+        input_: InsightInput,
+    ) -> InsightOutput:
         logger.info(f"[{input_.job_id[:8]}] InsightAgent generating AI insights")
 
         try:
@@ -36,9 +43,13 @@ class InsightAgent:
             import asyncio
 
             async def _generate_all():
-                findings = await ai_service.explain_findings(profile, cleaning, anomalies)
+                findings = await ai_service.explain_findings(
+                    profile, cleaning, anomalies
+                )
                 feature_recs = await ai_service.recommend_features(eda, profile)
-                business_insights = await ai_service.generate_business_insights(eda, model_results)
+                business_insights = await ai_service.generate_business_insights(
+                    eda, model_results
+                )
                 executive_summary = await ai_service.generate_executive_summary(
                     profile, eda, model_results, findings, business_insights
                 )
@@ -49,13 +60,20 @@ class InsightAgent:
                 loop = asyncio.get_event_loop()
                 if loop.is_running():
                     import concurrent.futures
+
                     with concurrent.futures.ThreadPoolExecutor() as pool:
                         future = pool.submit(asyncio.run, _generate_all())
-                        findings, feature_recs, business_insights, executive_summary = future.result()
+                        findings, feature_recs, business_insights, executive_summary = (
+                            future.result()
+                        )
                 else:
-                    findings, feature_recs, business_insights, executive_summary = loop.run_until_complete(_generate_all())
+                    findings, feature_recs, business_insights, executive_summary = (
+                        loop.run_until_complete(_generate_all())
+                    )
             except RuntimeError:
-                findings, feature_recs, business_insights, executive_summary = asyncio.run(_generate_all())
+                findings, feature_recs, business_insights, executive_summary = (
+                    asyncio.run(_generate_all())
+                )
 
             output = InsightOutput(
                 job_id=input_.job_id,
@@ -65,7 +83,9 @@ class InsightAgent:
                 executive_summary=executive_summary,
             )
 
-            logger.info(f"[{input_.job_id[:8]}] Insights generated: {len(executive_summary)} chars summary")
+            logger.info(
+                f"[{input_.job_id[:8]}] Insights generated: {len(executive_summary)} chars summary"
+            )
             return output
         except Exception as e:
             logger.error(f"[{input_.job_id[:8]}] InsightAgent failed: {e}")
@@ -97,7 +117,9 @@ class InsightAgent:
             fallback_reason: str | None = None
             if settings.GROQ_API_KEY:
                 try:
-                    out = self.generate(profile, cleaning, anomalies, eda, model_results, input_)
+                    out = self.generate(
+                        profile, cleaning, anomalies, eda, model_results, input_
+                    )
                     payload = out.model_dump()
                     confidence = 0.85
                     used_llm = True
@@ -112,10 +134,14 @@ class InsightAgent:
                 rows = profile.get("rows") or (profile.get("shape") or {}).get("rows")
                 cols = profile.get("cols") or (profile.get("shape") or {}).get("cols")
                 known_task = eda.get("task_type") or (
-                    input_.task_type if input_.task_type not in ("", "exploratory") else ""
+                    input_.task_type
+                    if input_.task_type not in ("", "exploratory")
+                    else ""
                 )
                 known_target = eda.get("target_candidate") or (
-                    input_.target_column if input_.target_column not in ("", "N/A") else ""
+                    input_.target_column
+                    if input_.target_column not in ("", "N/A")
+                    else ""
                 )
                 findings = (
                     f"Dataset has {rows} rows and {cols} columns"
@@ -130,7 +156,9 @@ class InsightAgent:
                 payload = {
                     "job_id": input_.job_id,
                     "findings": findings,
-                    "feature_recommendations": "Inspect skewed and high-cardinality features before modeling.",
+                    "feature_recommendations": (
+                        "Inspect skewed and high-cardinality features before modeling."
+                    ),
                     "business_insights": findings,
                     "executive_summary": findings,
                     "claims": claims,
@@ -142,8 +170,20 @@ class InsightAgent:
                     "dataset_id": dataset_id,
                     "dataset_version": int(dataset_version),
                     **({"session_id": session_id} if session_id else {}),
-                    "source": "llm" if used_llm else ("grounded_fallback" if fallback_reason else "grounded_synthesis"),
-                    **({"llm_fallback_reason": fallback_reason} if fallback_reason else {}),
+                    "source": (
+                        "llm"
+                        if used_llm
+                        else (
+                            "grounded_fallback"
+                            if fallback_reason
+                            else "grounded_synthesis"
+                        )
+                    ),
+                    **(
+                        {"llm_fallback_reason": fallback_reason}
+                        if fallback_reason
+                        else {}
+                    ),
                     "metric_keys": ["findings", "executive_summary"],
                 }
             ]
@@ -163,7 +203,9 @@ class InsightAgent:
                 task_id=f"insights:{input_.job_id}",
                 status="failed",
                 result={},
-                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                evidence=[
+                    {"dataset_id": dataset_id, "dataset_version": int(dataset_version)}
+                ],
                 errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
                 confidence=0.0,
                 correlation_id=correlation_id,

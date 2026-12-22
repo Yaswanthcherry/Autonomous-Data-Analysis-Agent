@@ -3,12 +3,13 @@ Day 15 (Track B: MCP Server & Client Integration) Benchmark Script.
 
 Runs end-to-end stdio MCP verification across 4 scenarios:
   1. Tool discovery & ToolAnnotations verification
-  2. Authorized read-only calls (`profile_dataset`, `run_eda`, `detect_anomalies`) + `dataset_version`
+  2. Authorized read-only calls (`profile_dataset`, `run_eda`, `detect_anomalies`) + versions
   3. Dry-run `propose_cleaning_plan` flagging risky ops for HITL without mutating versions
   4. Access-control & input-validation rejections (unauthorized ID, path traversal, empty ACL)
 
 Saves results to `<repo_root>/scratch/benchmark_day15_analytics_mcp.json`.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -26,19 +27,21 @@ REPO_ROOT = BACKEND_DIR.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.mcp.analytics_mcp_client import AnalyticsMCPClient
+from app.mcp.analytics_mcp_client import AnalyticsMCPClient  # noqa: E402
 
 
 def _seed_sample_storage(base_dir: Path) -> tuple[Path, Path]:
     np.random.seed(15)
     n = 30
-    df_v0 = pd.DataFrame({
-        "PassengerId": list(range(1, n + 1)),
-        "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
-        "Age": [23.0 + (i % 12) for i in range(n - 2)] + [None, 132.0],
-        "Cabin": [None if i % 2 == 0 else f"C{i}" for i in range(n)],
-        "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
-    })
+    df_v0 = pd.DataFrame(
+        {
+            "PassengerId": list(range(1, n + 1)),
+            "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
+            "Age": [23.0 + (i % 12) for i in range(n - 2)] + [None, 132.0],
+            "Cabin": [None if i % 2 == 0 else f"C{i}" for i in range(n)],
+            "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
+        }
+    )
     v0_path = base_dir / "ds_sample.csv"
     df_v0.to_csv(v0_path, index=False)
 
@@ -69,7 +72,8 @@ async def _run_benchmark_async() -> dict:
             tools = await client.list_tools()
             tool_names = [t["name"] for t in tools]
             results["scenarios"]["1_tool_discovery"] = {
-                "passed": set(tool_names) == {
+                "passed": set(tool_names)
+                == {
                     "profile_dataset",
                     "run_eda",
                     "detect_anomalies",
@@ -79,12 +83,18 @@ async def _run_benchmark_async() -> dict:
             }
 
             # 2. Authorized read-only calls across versions
-            prof_v0 = await client.profile_dataset("ds_sample", authorized_dataset_ids=["ds_sample"])
+            prof_v0 = await client.profile_dataset(
+                "ds_sample", authorized_dataset_ids=["ds_sample"]
+            )
             prof_v1 = await client.profile_dataset(
                 "ds_sample", dataset_version="v1", authorized_dataset_ids=["ds_sample"]
             )
-            eda = await client.run_eda("ds_sample", authorized_dataset_ids=["ds_sample"])
-            anomalies = await client.detect_anomalies("ds_sample", authorized_dataset_ids=["ds_sample"])
+            eda = await client.run_eda(
+                "ds_sample", authorized_dataset_ids=["ds_sample"]
+            )
+            anomalies = await client.detect_anomalies(
+                "ds_sample", authorized_dataset_ids=["ds_sample"]
+            )
 
             results["scenarios"]["2_authorized_readonly_calls"] = {
                 "passed": (
@@ -109,7 +119,9 @@ async def _run_benchmark_async() -> dict:
                 authorized_dataset_ids=["ds_sample"],
             )
             no_v2_created = not (storage_dir / "versions" / "ds_sample_v2.csv").exists()
-            files_unchanged = v0_path.read_bytes() == v0_bytes and v1_path.read_bytes() == v1_bytes
+            files_unchanged = (
+                v0_path.read_bytes() == v0_bytes and v1_path.read_bytes() == v1_bytes
+            )
             results["scenarios"]["3_dry_run_cleaning_proposal"] = {
                 "passed": (
                     plan.get("status") == "ok"
@@ -128,7 +140,9 @@ async def _run_benchmark_async() -> dict:
             # 4. Access-control & path-traversal rejections
             bad_id = await client.profile_dataset("../etc/passwd")
             unauth = await client.run_eda("unauthorized_ds")
-            empty_acl = await client.detect_anomalies("ds_sample", authorized_dataset_ids=[])
+            empty_acl = await client.detect_anomalies(
+                "ds_sample", authorized_dataset_ids=[]
+            )
             results["scenarios"]["4_access_control_rejection"] = {
                 "passed": (
                     bad_id.get("error_code") == "invalid_dataset_id"

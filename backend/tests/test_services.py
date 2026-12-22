@@ -11,13 +11,17 @@ from services.ml_service import MLService
 @pytest.fixture
 def sample_df():
     np.random.seed(42)
-    return pd.DataFrame({
-        "age": np.random.randint(18, 80, 200).astype(float),
-        "salary": np.random.normal(50000, 15000, 200),
-        "department": np.random.choice(["Sales", "Engineering", "HR", "Finance"], 200),
-        "score": np.random.uniform(0, 100, 200),
-        "churn": np.random.choice([0, 1], 200),
-    })
+    return pd.DataFrame(
+        {
+            "age": np.random.randint(18, 80, 200).astype(float),
+            "salary": np.random.normal(50000, 15000, 200),
+            "department": np.random.choice(
+                ["Sales", "Engineering", "HR", "Finance"], 200
+            ),
+            "score": np.random.uniform(0, 100, 200),
+            "churn": np.random.choice([0, 1], 200),
+        }
+    )
 
 
 def test_profiler(sample_df):
@@ -51,7 +55,9 @@ def test_cleaner_duplicates():
     cleaner = DataCleaner()
     df_clean, report = cleaner.clean(df)
     assert len(df_clean) == 3
-    drop_action = next((a for a in report["actions"] if a["action"] == "drop_duplicates"), None)
+    drop_action = next(
+        (a for a in report["actions"] if a["action"] == "drop_duplicates"), None
+    )
     assert drop_action is not None
 
 

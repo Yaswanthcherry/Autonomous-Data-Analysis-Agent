@@ -1,9 +1,13 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Boolean, DateTime, Enum
+from typing import TYPE_CHECKING
+from sqlalchemy import String, Boolean, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from core.database import Base
 import enum
+
+if TYPE_CHECKING:
+    from models.dataset import Dataset
 
 
 class UserRole(str, enum.Enum):

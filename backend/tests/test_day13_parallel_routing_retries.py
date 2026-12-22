@@ -1,10 +1,11 @@
 """
 Day 13 verification tests:
-  (a) Conditional routing across direct/follow-up vs. parallel analysis vs. HITL-gated vs. safe fallback
-  (b) Fan-out / fan-in parallel execution merging profiling, EDA, and anomaly results without conflicts
+  (a) Conditional routing: direct vs parallel analysis vs HITL-gated vs safe fallback
+  (b) Fan-out / fan-in parallel merging of profiling, EDA, and anomaly results
   (c) Reusable subgraph execution with checkpointing & strict session/thread isolation
   (d) Bounded retry & graceful error handling on transient and permanent node failures
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +17,10 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.memory.analysis_memory import AnalysisMemory
 from app.orchestration.checkpointing import build_thread_config
-from app.orchestration.retry_policy import TransientNodeError, execute_with_bounded_retry
+from app.orchestration.retry_policy import (
+    TransientNodeError,
+    execute_with_bounded_retry,
+)
 from app.orchestration.subgraphs import (
     ParallelAnalysisToolkit,
     run_parallel_analysis_subgraph,
@@ -30,20 +34,23 @@ from services.anomaly_detector import AnomalyDetector
 from services.data_profiler import DataProfiler
 from services.eda_service import EDAService
 
-
 # ── Fixtures ───────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def titanic_rich_csv(tmp_path: Path) -> Path:
     np.random.seed(42)
     n = 30
-    df = pd.DataFrame({
-        "PassengerId": list(range(1, n + 1)),
-        "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
-        "Age": [20.0 + (i % 15) for i in range(n - 1)] + [140.0],  # includes an outlier
-        "Fare": [10.0 + i * 2.5 for i in range(n - 1)] + [900.0],
-        "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
-    })
+    df = pd.DataFrame(
+        {
+            "PassengerId": list(range(1, n + 1)),
+            "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
+            "Age": [20.0 + (i % 15) for i in range(n - 1)]
+            + [140.0],  # includes an outlier
+            "Fare": [10.0 + i * 2.5 for i in range(n - 1)] + [900.0],
+            "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
+        }
+    )
     p = tmp_path / "titanic_rich.csv"
     df.to_csv(p, index=False)
     return p
@@ -51,11 +58,13 @@ def titanic_rich_csv(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def sales_rich_csv(tmp_path: Path) -> Path:
-    df = pd.DataFrame({
-        "OrderId": list(range(1, 26)),
-        "Region": ["North" if i % 2 == 0 else "South" for i in range(25)],
-        "Revenue": [100.0 + i * 10.0 for i in range(25)],
-    })
+    df = pd.DataFrame(
+        {
+            "OrderId": list(range(1, 26)),
+            "Region": ["North" if i % 2 == 0 else "South" for i in range(25)],
+            "Revenue": [100.0 + i * 10.0 for i in range(25)],
+        }
+    )
     p = tmp_path / "sales_rich.csv"
     df.to_csv(p, index=False)
     return p
@@ -70,6 +79,7 @@ def isolated_runner() -> AnalysisWorkflowRunner:
 
 
 # ── (a) Conditional Routing Across All 4 Paths ─────────────────────────────────
+
 
 def test_conditional_routing_direct_vs_parallel_vs_hitl_vs_fallback(
     titanic_rich_csv: Path,
@@ -109,7 +119,11 @@ def test_conditional_routing_direct_vs_parallel_vs_hitl_vs_fallback(
     )
     assert r_parallel["status"] == "completed"
     assert r_parallel["workflow_mode"] == "parallel_analysis"
-    assert set(r_parallel["completed_branches"]) == {"profiling", "eda", "anomaly_detection"}
+    assert set(r_parallel["completed_branches"]) == {
+        "profiling",
+        "eda",
+        "anomaly_detection",
+    }
 
     # 4. HITL gated path (still protected on same thread_id)
     r_hitl = run_workflow_turn(
@@ -134,6 +148,7 @@ def test_conditional_routing_direct_vs_parallel_vs_hitl_vs_fallback(
 
 
 # ── (b) Fan-Out / Fan-In Merge-Safe State Updates ──────────────────────────────
+
 
 def test_fan_out_fan_in_parallel_merges_without_state_conflicts(
     titanic_rich_csv: Path,
@@ -172,6 +187,7 @@ def test_fan_out_fan_in_parallel_merges_without_state_conflicts(
 
 # ── (c) Standalone Subgraph Execution & Checkpointer Session Isolation ─────────
 
+
 def test_reusable_subgraph_with_checkpointing_and_session_isolation(
     titanic_rich_csv: Path,
     sales_rich_csv: Path,
@@ -203,14 +219,20 @@ def test_reusable_subgraph_with_checkpointing_and_session_isolation(
 
     # Verify checkpointer stored separate snapshots per thread_id
     from app.orchestration.subgraphs import build_parallel_analysis_subgraph
+
     sg = build_parallel_analysis_subgraph(checkpointer=cp)
-    snap_a = sg.get_state(build_thread_config(session_id="sub-sess-a", user_id="user-1"))
-    snap_b = sg.get_state(build_thread_config(session_id="sub-sess-b", user_id="user-2"))
+    snap_a = sg.get_state(
+        build_thread_config(session_id="sub-sess-a", user_id="user-1")
+    )
+    snap_b = sg.get_state(
+        build_thread_config(session_id="sub-sess-b", user_id="user-2")
+    )
     assert snap_a.values["dataset_id"] == "ds-titanic"
     assert snap_b.values["dataset_id"] == "ds-sales"
 
 
 # ── (d) Bounded Retry & Graceful Error Recovery ────────────────────────────────
+
 
 def test_bounded_retry_unit_recovery_and_exhaustion():
     attempts = {"count": 0}
@@ -301,7 +323,8 @@ def test_parallel_subgraph_recovers_from_transient_failure_and_degrades_graceful
         runner=runner,
     )
 
-    # Profiler recovered after 1 retry; Anomaly succeeded; EDA exhausted bounded retries (3 attempts)
+    # Profiler recovered after 1 retry; Anomaly succeeded;
+    # EDA exhausted bounded retries (3 attempts)
     assert flaky_profiler.calls == 2
     assert failing_eda.calls == 3
     assert res["status"] == "partial"

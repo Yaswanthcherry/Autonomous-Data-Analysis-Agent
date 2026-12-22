@@ -1,6 +1,7 @@
 """
 AI Data Analyst Agent — FastAPI entry point
 """
+
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from fastapi import FastAPI
@@ -63,13 +64,14 @@ async def readiness():
         # Check database
         async with engine.begin() as conn:
             await conn.execute("SELECT 1")
-        
+
         # Check Redis
         import redis.asyncio as redis
+
         redis_client = redis.from_url(settings.REDIS_URL)
         await redis_client.ping()
         await redis_client.close()
-        
+
         return {"status": "ready", "checks": {"database": "ok", "redis": "ok"}}
     except Exception as e:
         return {"status": "not_ready", "error": str(e)}

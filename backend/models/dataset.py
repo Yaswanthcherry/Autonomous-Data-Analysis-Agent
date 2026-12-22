@@ -1,8 +1,13 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, DateTime, ForeignKey, Text
+from typing import TYPE_CHECKING
+from sqlalchemy import String, Integer, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from core.database import Base
+
+if TYPE_CHECKING:
+    from models.analysis import AnalysisJob
+    from models.user import User
 
 
 class Dataset(Base):

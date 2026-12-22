@@ -9,6 +9,7 @@ Responsibilities (Single Responsibility: ML only):
 
 Does NOT modify data. Uses scikit-learn, XGBoost, LightGBM.
 """
+
 from __future__ import annotations
 
 import pandas as pd
@@ -29,7 +30,9 @@ class MLAgent:
 
         # Use existing service for core logic
         ml_service = MLService()
-        model_results_dict = ml_service.train(df, input_.task_type, input_.target_column)
+        model_results_dict = ml_service.train(
+            df, input_.task_type, input_.target_column
+        )
 
         # Convert to typed format
         models = []
@@ -54,5 +57,8 @@ class MLAgent:
             best_model=best_model,
         )
 
-        logger.info(f"[{input_.job_id[:8]}] Trained {len(models)} models, best: {best_model.model_name if best_model else 'None'}")
+        best_name = best_model.model_name if best_model else "None"
+        logger.info(
+            f"[{input_.job_id[:8]}] Trained {len(models)} models, best: {best_name}"
+        )
         return output

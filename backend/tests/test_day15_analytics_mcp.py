@@ -8,6 +8,7 @@ Covers:
   4. Dry-run `propose_cleaning_plan` flagging risky operations for HITL without mutating files
   5. ACL & path-traversal rejection + zero DataFrame/credential leakage + audit logging
 """
+
 from __future__ import annotations
 
 import json
@@ -26,13 +27,15 @@ def mcp_storage(tmp_path: Path) -> tuple[Path, Path, Path]:
     """Create a temporary dataset storage directory with v0 and v1 CSV files."""
     np.random.seed(15)
     n = 30
-    df_v0 = pd.DataFrame({
-        "PassengerId": list(range(1, n + 1)),
-        "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
-        "Age": [22.0 + (i % 15) for i in range(n - 2)] + [None, 135.0],
-        "Cabin": [None if i % 2 == 0 else f"C{i}" for i in range(n)],
-        "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
-    })
+    df_v0 = pd.DataFrame(
+        {
+            "PassengerId": list(range(1, n + 1)),
+            "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
+            "Age": [22.0 + (i % 15) for i in range(n - 2)] + [None, 135.0],
+            "Cabin": [None if i % 2 == 0 else f"C{i}" for i in range(n)],
+            "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
+        }
+    )
     v0_path = tmp_path / "ds_titanic.csv"
     df_v0.to_csv(v0_path, index=False)
 
@@ -99,14 +102,20 @@ async def test_mcp_authorized_readonly_calls_across_versions(mcp_storage):
         authorized_dataset_ids=["ds_titanic"],
         timeout_seconds=30.0,
     ) as client:
-        prof_v0 = await client.profile_dataset("ds_titanic", authorized_dataset_ids=["ds_titanic"])
+        prof_v0 = await client.profile_dataset(
+            "ds_titanic", authorized_dataset_ids=["ds_titanic"]
+        )
         prof_v1 = await client.profile_dataset(
             "ds_titanic",
             dataset_version="v1",
             authorized_dataset_ids=["ds_titanic"],
         )
-        eda_res = await client.run_eda("ds_titanic", authorized_dataset_ids=["ds_titanic"])
-        anom_res = await client.detect_anomalies("ds_titanic", authorized_dataset_ids=["ds_titanic"])
+        eda_res = await client.run_eda(
+            "ds_titanic", authorized_dataset_ids=["ds_titanic"]
+        )
+        anom_res = await client.detect_anomalies(
+            "ds_titanic", authorized_dataset_ids=["ds_titanic"]
+        )
 
         assert len(client.audit_log) == 4
 
@@ -137,7 +146,9 @@ async def test_mcp_authorized_readonly_calls_across_versions(mcp_storage):
 
 
 @pytest.mark.asyncio
-async def test_mcp_propose_cleaning_plan_dry_run_flags_hitl_without_mutation(mcp_storage):
+async def test_mcp_propose_cleaning_plan_dry_run_flags_hitl_without_mutation(
+    mcp_storage,
+):
     storage_dir, v0_path, v1_path = mcp_storage
     v0_bytes = v0_path.read_bytes()
     v1_bytes = v1_path.read_bytes()
@@ -150,7 +161,11 @@ async def test_mcp_propose_cleaning_plan_dry_run_flags_hitl_without_mutation(mcp
     ) as client:
         plan = await client.propose_cleaning_plan(
             "ds_titanic",
-            operations=["Drop column Cabin", "Drop rows with missing Age", "Inspect summary"],
+            operations=[
+                "Drop column Cabin",
+                "Drop rows with missing Age",
+                "Inspect summary",
+            ],
             authorized_dataset_ids=["ds_titanic"],
         )
 
@@ -188,7 +203,9 @@ async def test_mcp_access_control_and_validation_rejections(mcp_storage):
         assert unauth_server["error_code"] == "access_denied"
 
         # 3. Empty authorized_dataset_ids=[] denies access even for ds_titanic
-        empty_acl = await client.detect_anomalies("ds_titanic", authorized_dataset_ids=[])
+        empty_acl = await client.detect_anomalies(
+            "ds_titanic", authorized_dataset_ids=[]
+        )
         assert empty_acl["status"] == "error"
         assert empty_acl["error_code"] == "access_denied"
 

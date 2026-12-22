@@ -1,0 +1,11 @@
+[tool.black]
+extend-exclude = '''
+/(
+    \.git
+  | __pycache__
+  | venv
+  | \.venv
+  | alembic
+  | \.pytest_cache
+)/
+'''

@@ -5,9 +5,9 @@ All state-mutating operations read from `active_file_path`, operate on a copy
 (`df.copy()`), and write to a new versioned file — NEVER mutating or
 overwriting the original uploaded dataset.
 """
+
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -17,10 +17,10 @@ from loguru import logger
 
 from app.memory.analysis_memory import AnalysisMemory
 
-
 # Sensitive column name patterns for export gating
 _SENSITIVE_COL_PATTERNS = re.compile(
-    r"(email|phone|ssn|social_security|password|secret|token|address|dob|birth|salary|income|credit|card|name)",
+    r"(email|phone|ssn|social_security|password|secret|token|"
+    r"address|dob|birth|salary|income|credit|card|name)",
     re.IGNORECASE,
 )
 
@@ -31,22 +31,27 @@ _DROP_COL_RE = re.compile(
     re.IGNORECASE,
 )
 _DROP_ROW_RE = re.compile(
-    r"\b(drop|remove|delete|filter out|purge)\b.*\b(row|rows|record|records|null|nulls|missing|na|nan|duplicate|duplicates|outlier|outliers)\b"
+    r"\b(drop|remove|delete|filter out|purge)\b.*\b"
+    r"(row|rows|record|records|null|nulls|missing|na|nan|duplicate|duplicates|outlier|outliers)\b"
     r"|\bclean\s+(the\s+)?(dataset|data|missing|duplicates)\b",
     re.IGNORECASE,
 )
 _OVERWRITE_RE = re.compile(
-    r"\b(overwrite|replace|mutate|modify\s+in\s+place|save\s+over)\b.*\b(original|dataset|file|source)\b"
+    r"\b(overwrite|replace|mutate|modify\s+in\s+place|save\s+over)\b.*"
+    r"\b(original|dataset|file|source)\b"
     r"|\boverwrite\b",
     re.IGNORECASE,
 )
 _ML_TRAIN_RE = re.compile(
-    r"\b(train|retrain|fit|run)\b.*\b(ml|machine\s+learning|model|models|xgboost|lightgbm|random\s+forest|classifier|regressor|automl)\b"
+    r"\b(train|retrain|fit|run)\b.*\b"
+    r"(ml|machine\s+learning|model|models|xgboost|lightgbm|random\s+forest|"
+    r"classifier|regressor|automl)\b"
     r"|\b(run|start|execute)\s+(expensive\s+)?(model\s+)?training\b",
     re.IGNORECASE,
 )
 _EXPORT_RE = re.compile(
-    r"\b(export|dump|extract|download)\b.*\b(data|dataset|csv|json|xlsx|excel|pii|sensitive|records|rows|table)\b"
+    r"\b(export|dump|extract|download)\b.*\b"
+    r"(data|dataset|csv|json|xlsx|excel|pii|sensitive|records|rows|table)\b"
     r"|\bexport\s+(the\s+)?(cleaned\s+)?(dataset|data|csv|table)\b",
     re.IGNORECASE,
 )
@@ -136,7 +141,9 @@ def detect_risky_operation(
     if _DROP_COL_RE.search(q) or _DROP_ROW_RE.search(q):
         if _DROP_COL_RE.search(q) and matched_cols:
             action_type = "drop_columns"
-            desc = f"Drop column(s) {matched_cols} on a new versioned copy of the dataset."
+            desc = (
+                f"Drop column(s) {matched_cols} on a new versioned copy of the dataset."
+            )
         elif "null" in q.lower() or "missing" in q.lower():
             action_type = "drop_missing_rows"
             desc = "Drop rows containing missing values on a new versioned copy of the dataset."
@@ -148,7 +155,10 @@ def detect_risky_operation(
             desc = "Drop specified column(s) on a new versioned copy of the dataset."
         else:
             action_type = "destructive_cleaning"
-            desc = "Perform data cleaning (drop empty columns, duplicates, and nulls) on a versioned copy."
+            desc = (
+                "Perform data cleaning (drop empty columns, duplicates, and nulls) "
+                "on a versioned copy."
+            )
 
         return {
             "action_type": action_type,
@@ -189,8 +199,12 @@ def detect_risky_operation(
             "risk_category": "export_sensitive_data",
             "risk_level": "high" if sensitive_cols else "medium",
             "description": (
-                f"Export dataset records"
-                + (f" (contains sensitive fields: {sensitive_cols})" if sensitive_cols else "")
+                "Export dataset records"
+                + (
+                    f" (contains sensitive fields: {sensitive_cols})"
+                    if sensitive_cols
+                    else ""
+                )
                 + "."
             ),
             "target_columns": matched_cols or sensitive_cols,
@@ -227,18 +241,22 @@ def apply_versioned_cleaning(
             empty_cols = work_df.columns[work_df.isna().all()].tolist()
             if empty_cols:
                 work_df = work_df.drop(columns=empty_cols)
-                actions_log.append({"action": "drop_empty_columns", "columns": empty_cols})
+                actions_log.append(
+                    {"action": "drop_empty_columns", "columns": empty_cols}
+                )
 
     elif action_type == "drop_missing_rows":
         subset = [c for c in target_cols if c in work_df.columns] or None
         before = len(work_df)
         work_df = work_df.dropna(subset=subset).reset_index(drop=True)
         removed = before - len(work_df)
-        actions_log.append({
-            "action": "drop_missing_rows",
-            "columns": subset,
-            "rows_removed": removed,
-        })
+        actions_log.append(
+            {
+                "action": "drop_missing_rows",
+                "columns": subset,
+                "rows_removed": removed,
+            }
+        )
 
     elif action_type == "drop_duplicates":
         before = len(work_df)
@@ -257,7 +275,9 @@ def apply_versioned_cleaning(
         work_df = work_df.drop_duplicates().reset_index(drop=True)
         dup_removed = before - len(work_df)
         if dup_removed:
-            actions_log.append({"action": "drop_duplicates", "rows_removed": dup_removed})
+            actions_log.append(
+                {"action": "drop_duplicates", "rows_removed": dup_removed}
+            )
 
         for col in work_df.columns:
             if pd.api.types.is_numeric_dtype(work_df[col]):
@@ -265,24 +285,28 @@ def apply_versioned_cleaning(
                 if n_null > 0:
                     med = work_df[col].median()
                     work_df[col] = work_df[col].fillna(med)
-                    actions_log.append({
-                        "action": "fill_numeric_null",
-                        "column": col,
-                        "filled": n_null,
-                        "value": round(float(med), 4) if pd.notna(med) else None,
-                    })
+                    actions_log.append(
+                        {
+                            "action": "fill_numeric_null",
+                            "column": col,
+                            "filled": n_null,
+                            "value": round(float(med), 4) if pd.notna(med) else None,
+                        }
+                    )
             else:
                 n_null = int(work_df[col].isna().sum())
                 if n_null > 0:
                     mode_vals = work_df[col].mode()
                     fill_val = mode_vals.iloc[0] if not mode_vals.empty else "Unknown"
                     work_df[col] = work_df[col].fillna(fill_val)
-                    actions_log.append({
-                        "action": "fill_categorical_null",
-                        "column": col,
-                        "filled": n_null,
-                        "value": str(fill_val),
-                    })
+                    actions_log.append(
+                        {
+                            "action": "fill_categorical_null",
+                            "column": col,
+                            "filled": n_null,
+                            "value": str(fill_val),
+                        }
+                    )
 
     summary = {
         "original_shape": original_shape,

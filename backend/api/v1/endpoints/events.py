@@ -10,6 +10,7 @@ Phase 1 upgrade:
 - The final "completed"/"failed" state is always confirmed via DB so the client
   receives accurate terminal state even if a pub/sub message was lost.
 """
+
 import asyncio
 import json
 from typing import Optional
@@ -131,7 +132,9 @@ async def _pubsub_stream(job_id: str, db: AsyncSession):
                 # Wait for a message with timeout
                 try:
                     message = await asyncio.wait_for(
-                        pubsub.get_message(ignore_subscribe_messages=True, timeout=_PUBSUB_TIMEOUT),
+                        pubsub.get_message(
+                            ignore_subscribe_messages=True, timeout=_PUBSUB_TIMEOUT
+                        ),
                         timeout=_PUBSUB_TIMEOUT + 1,
                     )
                 except asyncio.TimeoutError:
@@ -164,7 +167,10 @@ async def _pubsub_stream(job_id: str, db: AsyncSession):
 
     except Exception as exc:
         from loguru import logger
-        logger.warning(f"[SSE] pub/sub error for job {job_id[:8]}: {exc} — falling back to DB poll")
+
+        logger.warning(
+            f"[SSE] pub/sub error for job {job_id[:8]}: {exc} — falling back to DB poll"
+        )
         async for payload in _polling_stream(job_id, db):
             yield payload
             if payload.get("status") in ("completed", "failed"):

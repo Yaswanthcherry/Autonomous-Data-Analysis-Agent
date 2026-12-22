@@ -1,6 +1,5 @@
 import os
 import uuid
-import shutil
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -27,12 +26,17 @@ async def upload_dataset(
     current_user: User = Depends(get_current_user),
 ):
     if file.content_type not in ALLOWED_TYPES:
-        raise HTTPException(status_code=400, detail="Only CSV, XLSX, JSON files allowed")
+        raise HTTPException(
+            status_code=400, detail="Only CSV, XLSX, JSON files allowed"
+        )
 
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     contents = await file.read()
     if len(contents) > max_bytes:
-        raise HTTPException(status_code=413, detail=f"File exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit")
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit",
+        )
 
     file_id = str(uuid.uuid4())
     ext = ALLOWED_TYPES[file.content_type]
@@ -58,8 +62,12 @@ async def upload_dataset(
     await db.refresh(dataset)
 
     logger.info(f"Dataset uploaded: {file_id} by user {current_user.id}")
-    return {"id": dataset.id, "original_name": dataset.original_name,
-            "file_type": dataset.file_type, "file_size": dataset.file_size}
+    return {
+        "id": dataset.id,
+        "original_name": dataset.original_name,
+        "file_type": dataset.file_type,
+        "file_size": dataset.file_size,
+    }
 
 
 @router.get("/")
@@ -68,14 +76,22 @@ async def list_datasets(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(Dataset).where(Dataset.owner_id == current_user.id)
+        select(Dataset)
+        .where(Dataset.owner_id == current_user.id)
         .order_by(Dataset.created_at.desc())
     )
     datasets = result.scalars().all()
     return [
-        {"id": d.id, "original_name": d.original_name, "file_type": d.file_type,
-         "file_size": d.file_size, "status": d.status, "row_count": d.row_count,
-         "col_count": d.col_count, "created_at": d.created_at}
+        {
+            "id": d.id,
+            "original_name": d.original_name,
+            "file_type": d.file_type,
+            "file_size": d.file_size,
+            "status": d.status,
+            "row_count": d.row_count,
+            "col_count": d.col_count,
+            "created_at": d.created_at,
+        }
         for d in datasets
     ]
 
@@ -87,7 +103,9 @@ async def get_dataset(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(Dataset).where(Dataset.id == dataset_id, Dataset.owner_id == current_user.id)
+        select(Dataset).where(
+            Dataset.id == dataset_id, Dataset.owner_id == current_user.id
+        )
     )
     dataset = result.scalar_one_or_none()
     if not dataset:
@@ -102,7 +120,9 @@ async def delete_dataset(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(Dataset).where(Dataset.id == dataset_id, Dataset.owner_id == current_user.id)
+        select(Dataset).where(
+            Dataset.id == dataset_id, Dataset.owner_id == current_user.id
+        )
     )
     dataset = result.scalar_one_or_none()
     if not dataset:

@@ -9,6 +9,7 @@ Responsibilities (Single Responsibility: profiling only):
 
 Does NOT modify data. Does NOT call external APIs.
 """
+
 from __future__ import annotations
 
 import pandas as pd
@@ -25,9 +26,7 @@ class ProfilerAgent:
     """
 
     def profile(self, df: pd.DataFrame, input_: ProfilerInput) -> ProfilerOutput:
-        logger.info(
-            f"[{input_.job_id[:8]}] ProfilerAgent running on shape {df.shape}"
-        )
+        logger.info(f"[{input_.job_id[:8]}] ProfilerAgent running on shape {df.shape}")
 
         # Use existing service for core logic
         profiler_service = DataProfiler()
@@ -51,7 +50,6 @@ class ProfilerAgent:
                 null_count=col_dict["null_count"],
                 null_pct=col_dict["null_pct"],
                 unique_count=col_dict["unique_count"],
-
                 # Numeric statistics only
                 mean=col_dict.get("mean") if is_numeric else None,
                 std=col_dict.get("std") if is_numeric else None,
@@ -60,7 +58,6 @@ class ProfilerAgent:
                 median=col_dict.get("median") if is_numeric else None,
                 skewness=col_dict.get("skewness") if is_numeric else None,
                 kurtosis=col_dict.get("kurtosis") if is_numeric else None,
-
                 # Works for categorical/date columns as well
                 top_values=col_dict.get("top_values"),
             )
@@ -76,9 +73,7 @@ class ProfilerAgent:
             columns=columns,
         )
 
-        logger.info(
-            f"[{input_.job_id[:8]}] Profiled {len(columns)} columns"
-        )
+        logger.info(f"[{input_.job_id[:8]}] Profiled {len(columns)} columns")
 
         return output
 
@@ -98,7 +93,9 @@ class ProfilerAgent:
         try:
             out = self.profile(df, input_)
             payload = out.model_dump()
-            total_nulls = sum(int(c.get("null_count", 0)) for c in payload.get("columns", []))
+            total_nulls = sum(
+                int(c.get("null_count", 0)) for c in payload.get("columns", [])
+            )
             payload["total_nulls"] = total_nulls
             evidence = [
                 {
@@ -128,7 +125,9 @@ class ProfilerAgent:
                 task_id=f"profile:{input_.job_id}",
                 status="failed",
                 result={},
-                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                evidence=[
+                    {"dataset_id": dataset_id, "dataset_version": int(dataset_version)}
+                ],
                 errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
                 confidence=0.0,
                 correlation_id=correlation_id,

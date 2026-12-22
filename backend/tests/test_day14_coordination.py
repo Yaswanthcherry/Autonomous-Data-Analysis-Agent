@@ -5,6 +5,7 @@ Day 14 (Track B: Multi-Agent Communication & Coordination) tests:
   3. Partial-failure coordination (`degraded_partial` preserving healthy profiling/quality/insights)
   4. Agent `.run_with_envelope()` / `.synthesize_with_envelope()` & HITL resume parity
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,7 +23,6 @@ from agents.schemas import CleanerInput, EDAInput, InsightInput, ProfilerInput
 from app.memory.analysis_memory import AnalysisMemory
 from app.orchestration.conflict_resolver import resolve_conflicts
 from app.orchestration.contracts import (
-    AgentMessageEnvelope,
     CoordinationLedger,
     build_agent_envelope,
     validate_envelope,
@@ -42,19 +42,22 @@ from services.eda_service import EDAService
 def sample_csv(tmp_path: Path) -> Path:
     np.random.seed(7)
     n = 30
-    df = pd.DataFrame({
-        "PassengerId": list(range(1, n + 1)),
-        "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
-        "Age": [22.0 + (i % 12) for i in range(n - 2)] + [None, 130.0],
-        "Fare": [15.0 + i * 2.0 for i in range(n)],
-        "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
-    })
+    df = pd.DataFrame(
+        {
+            "PassengerId": list(range(1, n + 1)),
+            "Sex": ["female" if i % 2 == 0 else "male" for i in range(n)],
+            "Age": [22.0 + (i % 12) for i in range(n - 2)] + [None, 130.0],
+            "Fare": [15.0 + i * 2.0 for i in range(n)],
+            "Survived": [1 if i % 2 == 0 else 0 for i in range(n)],
+        }
+    )
     p = tmp_path / "titanic_day14.csv"
     df.to_csv(p, index=False)
     return p
 
 
 # ── 1. Contract Validation & CoordinationLedger ────────────────────────────────
+
 
 def test_envelope_validation_and_contract_violations():
     valid_env = build_agent_envelope(
@@ -118,6 +121,7 @@ def test_envelope_validation_and_contract_violations():
 
 # ── 2. Cross-Agent Conflict Detection & Resolution ─────────────────────────────
 
+
 def test_conflict_detection_and_confidence_downgrade():
     corr = "corr-conflict"
     prof_env = build_agent_envelope(
@@ -134,7 +138,9 @@ def test_conflict_detection_and_confidence_downgrade():
         task_id="qual-1",
         status="ok",
         result={"rows": 28, "total_nulls": 0, "duplicate_rows": 2},
-        evidence=[{"dataset_id": "ds-1", "dataset_version": 0}],  # stale v0 + mismatched counts
+        evidence=[
+            {"dataset_id": "ds-1", "dataset_version": 0}
+        ],  # stale v0 + mismatched counts
         confidence=0.95,
         correlation_id=corr,
     )
@@ -153,7 +159,11 @@ def test_conflict_detection_and_confidence_downgrade():
         status="ok",
         result={
             "findings": "This is a regression dataset with no missing values.",
-            "claims": {"task_type": "regression", "target_candidate": "Fare", "rows": 99},
+            "claims": {
+                "task_type": "regression",
+                "target_candidate": "Fare",
+                "rows": 99,
+            },
         },
         evidence=[{"dataset_id": "ds-1", "dataset_version": 1}],
         confidence=0.90,
@@ -194,7 +204,11 @@ def test_workflow_flags_conflicting_insight_agent_output(sample_csv: Path):
                 status="ok",
                 result={
                     "findings": "Dataset has no missing values and is a regression problem.",
-                    "claims": {"task_type": "regression", "target_candidate": "Fare", "rows": 100},
+                    "claims": {
+                        "task_type": "regression",
+                        "target_candidate": "Fare",
+                        "rows": 100,
+                    },
                 },
                 evidence=[
                     {
@@ -228,6 +242,7 @@ def test_workflow_flags_conflicting_insight_agent_output(sample_csv: Path):
 
 
 # ── 3. Partial-Failure Coordination ────────────────────────────────────────────
+
 
 def test_partial_failure_degraded_partial_preserves_healthy_branches(sample_csv: Path):
     class FailingEDA(EDAService):
@@ -280,15 +295,22 @@ def test_partial_failure_degraded_partial_preserves_healthy_branches(sample_csv:
 
 # ── 4. Agent Envelope Wrappers & End-to-End HITL Parity ────────────────────────
 
+
 def test_agent_run_with_envelope_and_hitl_parity(sample_csv: Path):
     df = pd.read_csv(sample_csv)
-    p_env = ProfilerAgent().run_with_envelope(df, ProfilerInput(job_id="j1"), dataset_id="ds-1")
+    p_env = ProfilerAgent().run_with_envelope(
+        df, ProfilerInput(job_id="j1"), dataset_id="ds-1"
+    )
     e_env = EDAAgent().run_with_envelope(df, EDAInput(job_id="j1"), dataset_id="ds-1")
     _, c_env = CleanerAgent().run_with_envelope(
         df, CleanerInput(job_id="j1", original_shape=list(df.shape)), dataset_id="ds-1"
     )
     i_env = InsightAgent().synthesize_with_envelope(
-        p_env.result, {}, {}, e_env.result, [],
+        p_env.result,
+        {},
+        {},
+        e_env.result,
+        [],
         InsightInput(job_id="j1", task_type="classification", target_column="Survived"),
         dataset_id="ds-1",
     )

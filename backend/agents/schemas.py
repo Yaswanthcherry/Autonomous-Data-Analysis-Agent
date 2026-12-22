@@ -3,24 +3,27 @@ Agent I/O contracts — typed Pydantic schemas for every pipeline agent.
 Every agent receives a typed Input and returns a typed Output.
 This enforces Single Responsibility and makes agents independently testable.
 """
+
 from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
-
 # ── Query routing ──────────────────────────────────────────────────────────────
+
 
 class QueryRoute(str, Enum):
     """Tier classification for incoming questions."""
-    FAST_QUERY = "FAST_QUERY"       # Pandas/metadata — <100 ms
-    ANALYSIS = "ANALYSIS"           # Analysis results / EDA context
-    DEEP_ANALYSIS = "DEEP_ANALYSIS" # Full ML pipeline context
+
+    FAST_QUERY = "FAST_QUERY"  # Pandas/metadata — <100 ms
+    ANALYSIS = "ANALYSIS"  # Analysis results / EDA context
+    DEEP_ANALYSIS = "DEEP_ANALYSIS"  # Full ML pipeline context
 
 
 class QueryRequest(BaseModel):
     """Incoming question payload for the /query endpoint."""
+
     question: str
     dataset_id: Optional[str] = None
     session_id: Optional[str] = None
@@ -28,6 +31,7 @@ class QueryRequest(BaseModel):
 
 class QueryResult(BaseModel):
     """Unified response from any query tier."""
+
     answer: str
     route: QueryRoute
     from_cache: bool = False
@@ -45,6 +49,7 @@ class QueryResult(BaseModel):
 
 
 # ── Shared primitives ──────────────────────────────────────────────────────────
+
 
 class ColumnProfile(BaseModel):
     name: str
@@ -71,6 +76,7 @@ class AgentError(BaseModel):
 
 # ── Planner Agent ──────────────────────────────────────────────────────────────
 
+
 class PlannerInput(BaseModel):
     file_path: str
     file_type: str  # csv | xlsx | json
@@ -79,7 +85,7 @@ class PlannerInput(BaseModel):
 
 class PlannerOutput(BaseModel):
     job_id: str
-    task_type: str          # classification | regression | clustering | time_series
+    task_type: str  # classification | regression | clustering | time_series
     target_column: Optional[str]
     problem_description: str
     recommended_steps: list[str]
@@ -87,6 +93,7 @@ class PlannerOutput(BaseModel):
 
 
 # ── Profiler Agent ─────────────────────────────────────────────────────────────
+
 
 class ProfilerInput(BaseModel):
     job_id: str
@@ -102,6 +109,7 @@ class ProfilerOutput(BaseModel):
 
 
 # ── Cleaner Agent ──────────────────────────────────────────────────────────────
+
 
 class CleanerInput(BaseModel):
     job_id: str
@@ -127,6 +135,7 @@ class CleanerOutput(BaseModel):
 
 # ── EDA Agent ─────────────────────────────────────────────────────────────────
 
+
 class EDAInput(BaseModel):
     job_id: str
     target_column: Optional[str] = None
@@ -143,6 +152,7 @@ class EDAOutput(BaseModel):
 
 
 # ── Visualization Agent ────────────────────────────────────────────────────────
+
 
 class VisualizationInput(BaseModel):
     job_id: str
@@ -163,6 +173,7 @@ class VisualizationOutput(BaseModel):
 
 
 # ── ML Agent ──────────────────────────────────────────────────────────────────
+
 
 class MLInput(BaseModel):
     job_id: str
@@ -188,6 +199,7 @@ class MLOutput(BaseModel):
 
 # ── Insight Agent ──────────────────────────────────────────────────────────────
 
+
 class InsightInput(BaseModel):
     job_id: str
     task_type: str
@@ -205,6 +217,7 @@ class InsightOutput(BaseModel):
 
 # ── Report Agent ──────────────────────────────────────────────────────────────
 
+
 class ReportInput(BaseModel):
     job_id: str
     output_dir: str
@@ -218,8 +231,10 @@ class ReportOutput(BaseModel):
 
 # ── Pipeline context (passed between agents) ──────────────────────────────────
 
+
 class PipelineContext(BaseModel):
     """Immutable context object threaded through all pipeline agents."""
+
     job_id: str
     dataset_id: str
     file_path: str
@@ -236,8 +251,12 @@ class PipelineContext(BaseModel):
 
     errors: list[AgentError] = Field(default_factory=list)
 
-    def with_error(self, agent: str, error: str, recoverable: bool = True) -> "PipelineContext":
+    def with_error(
+        self, agent: str, error: str, recoverable: bool = True
+    ) -> "PipelineContext":
         """Return a copy with an error appended (immutable pattern)."""
         updated = self.model_copy(deep=True)
-        updated.errors.append(AgentError(agent=agent, error=error, recoverable=recoverable))
+        updated.errors.append(
+            AgentError(agent=agent, error=error, recoverable=recoverable)
+        )
         return updated

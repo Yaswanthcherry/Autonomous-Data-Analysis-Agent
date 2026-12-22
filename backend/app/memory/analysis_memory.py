@@ -5,6 +5,7 @@ Tracks active `dataset_id`, versioned file paths, sanitized schema/metadata,
 and prior analytical context strictly per `session_id` — without dumping raw
 dataset rows into prompt history.
 """
+
 from __future__ import annotations
 
 import re
@@ -14,16 +15,17 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-
-_RAW_DATA_KEYS = frozenset({
-    "raw_rows",
-    "rows_data",
-    "records",
-    "df_records",
-    "sample_rows",
-    "raw_data",
-    "head_rows",
-})
+_RAW_DATA_KEYS = frozenset(
+    {
+        "raw_rows",
+        "rows_data",
+        "records",
+        "df_records",
+        "sample_rows",
+        "raw_data",
+        "head_rows",
+    }
+)
 
 _FOLLOWUP_CUES = (
     "now ",
@@ -113,18 +115,21 @@ def sanitize_schema_metadata(metadata: Optional[dict[str, Any]]) -> dict[str, An
                     continue
                 stats = col.get("stats") or {}
                 safe_stats = {
-                    sk: to_python_native(sv) for sk, sv in stats.items()
+                    sk: to_python_native(sv)
+                    for sk, sv in stats.items()
                     if sk not in _RAW_DATA_KEYS
                 }
-                safe_cols.append({
-                    "name": col.get("name"),
-                    "dtype": col.get("dtype"),
-                    "kind": col.get("kind"),
-                    "null_count": int(col.get("null_count", 0)),
-                    "null_pct": float(col.get("null_pct", 0.0)),
-                    "unique_count": int(col.get("unique_count", 0)),
-                    "stats": safe_stats,
-                })
+                safe_cols.append(
+                    {
+                        "name": col.get("name"),
+                        "dtype": col.get("dtype"),
+                        "kind": col.get("kind"),
+                        "null_count": int(col.get("null_count", 0)),
+                        "null_pct": float(col.get("null_pct", 0.0)),
+                        "unique_count": int(col.get("unique_count", 0)),
+                        "stats": safe_stats,
+                    }
+                )
             cleaned["columns"] = safe_cols
         else:
             cleaned[key] = to_python_native(val)
@@ -133,17 +138,21 @@ def sanitize_schema_metadata(metadata: Optional[dict[str, Any]]) -> dict[str, An
 
 class DatasetVersionRef(BaseModel):
     """Immutable metadata reference to a dataset version (v0 = original)."""
+
     version: int
     dataset_id: str
     file_path: str
     rows: Optional[int] = None
     cols: Optional[int] = None
     description: str = "original"
-    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
 
 
 class AnalyticalTurn(BaseModel):
     """Compact summary of a single analytical Q&A turn (no raw dataset rows)."""
+
     turn_index: int
     question: str
     route: str
@@ -154,11 +163,14 @@ class AnalyticalTurn(BaseModel):
     result_data: Optional[dict[str, Any]] = None
     chart_spec: Optional[dict[str, Any]] = None
     active_version: int = 0
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
 
 
 class SessionAnalysisState(BaseModel):
     """All analytical context scoped strictly to one `session_id`."""
+
     session_id: str
     user_id: Optional[str] = None
     active_dataset_id: Optional[str] = None
@@ -173,7 +185,9 @@ class SessionAnalysisState(BaseModel):
     last_columns: list[str] = Field(default_factory=list)
     last_result_data: Optional[dict[str, Any]] = None
     last_chart_spec: Optional[dict[str, Any]] = None
-    updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    updated_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
 
 
 class AnalysisMemory:
@@ -191,7 +205,9 @@ class AnalysisMemory:
         self._sessions: dict[str, SessionAnalysisState] = {}
         self._max_turns = max_turns_per_session
 
-    def get(self, session_id: str, user_id: Optional[str] = None) -> Optional[SessionAnalysisState]:
+    def get(
+        self, session_id: str, user_id: Optional[str] = None
+    ) -> Optional[SessionAnalysisState]:
         with self._lock:
             state = self._sessions.get(session_id)
             if state is None:
@@ -401,7 +417,9 @@ class AnalysisMemory:
 
             # Combine explicitly mentioned columns with inherited columns when following up
             inherited_cols = list(state.last_columns)
-            effective_cols = list(dict.fromkeys(mentioned + (inherited_cols if is_followup else [])))
+            effective_cols = list(
+                dict.fromkeys(mentioned + (inherited_cols if is_followup else []))
+            )
 
             compact_schema = [
                 {
@@ -445,7 +463,9 @@ class AnalysisMemory:
             }
 
     @staticmethod
-    def match_columns_in_text(text: str, schema_columns: list[dict[str, Any]]) -> list[str]:
+    def match_columns_in_text(
+        text: str, schema_columns: list[dict[str, Any]]
+    ) -> list[str]:
         """Match column names or natural synonyms (e.g. gender -> Sex) against schema."""
         if not text or not schema_columns:
             return []
@@ -462,7 +482,9 @@ class AnalysisMemory:
 
         # 1. Direct column name matches (exact token or whole-word substring)
         for col_lower, col_orig in col_lookup.items():
-            if col_lower in tokens or re.search(rf"\b{re.escape(col_lower)}\b", q_lower):
+            if col_lower in tokens or re.search(
+                rf"\b{re.escape(col_lower)}\b", q_lower
+            ):
                 if col_orig not in matched:
                     matched.append(col_orig)
 
@@ -484,7 +506,9 @@ class AnalysisMemory:
         with self._lock:
             self._sessions.clear()
 
-    def _require_session(self, session_id: str, user_id: Optional[str]) -> SessionAnalysisState:
+    def _require_session(
+        self, session_id: str, user_id: Optional[str]
+    ) -> SessionAnalysisState:
         state = self._sessions.get(session_id)
         if state is None:
             state = SessionAnalysisState(session_id=session_id, user_id=user_id)
@@ -495,13 +519,19 @@ class AnalysisMemory:
 
     @staticmethod
     def _assert_owner(state: SessionAnalysisState, user_id: Optional[str]) -> None:
-        if state.user_id is not None and user_id is not None and str(state.user_id) != str(user_id):
+        if (
+            state.user_id is not None
+            and user_id is not None
+            and str(state.user_id) != str(user_id)
+        ):
             raise PermissionError(
                 f"Session '{state.session_id}' belongs to a different user"
             )
 
     @staticmethod
-    def _compact_result_data(result_data: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    def _compact_result_data(
+        result_data: Optional[dict[str, Any]],
+    ) -> Optional[dict[str, Any]]:
         if result_data is None:
             return None
         safe: dict[str, Any] = {}

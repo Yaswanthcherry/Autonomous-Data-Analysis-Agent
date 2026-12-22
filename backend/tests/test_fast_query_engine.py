@@ -2,25 +2,33 @@
 Tests for FastQueryEngine — uses an in-memory DataFrame, no Redis required.
 Patches the cache so tests stay fast and deterministic.
 """
+
 import pytest
 import pandas as pd
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 
-from services.fast_query_engine import FastQueryEngine, _dispatch, _extract_column, _hash
+from services.fast_query_engine import (
+    FastQueryEngine,
+    _dispatch,
+    _extract_column,
+    _hash,
+)
 from services.dataset_context_manager import DatasetContextManager
-
 
 # ── Fixtures ───────────────────────────────────────────────────────────────────
 
+
 @pytest.fixture
 def sample_df() -> pd.DataFrame:
-    return pd.DataFrame({
-        "age":      [25, 32, 45, 28, 52, None],
-        "salary":   [50000, 75000, 90000, 60000, 120000, 80000],
-        "gender":   ["M", "F", "M", "F", "M", "F"],
-        "city":     ["NYC", "LA", "NYC", "Chicago", "LA", "NYC"],
-        "score":    [8.5, 7.2, 9.1, 6.8, 8.9, 7.5],
-    })
+    return pd.DataFrame(
+        {
+            "age": [25, 32, 45, 28, 52, None],
+            "salary": [50000, 75000, 90000, 60000, 120000, 80000],
+            "gender": ["M", "F", "M", "F", "M", "F"],
+            "city": ["NYC", "LA", "NYC", "Chicago", "LA", "NYC"],
+            "score": [8.5, 7.2, 9.1, 6.8, 8.9, 7.5],
+        }
+    )
 
 
 @pytest.fixture
@@ -32,6 +40,7 @@ def meta(sample_df, tmp_path) -> dict:
 
 
 # ── DatasetContextManager unit tests ─────────────────────────────────────────
+
 
 def test_meta_shape(meta, sample_df):
     assert meta["rows"] == len(sample_df)
@@ -83,6 +92,7 @@ def test_get_column_missing_returns_none(meta):
 
 
 # ── Dispatch handler tests ─────────────────────────────────────────────────────
+
 
 def test_dispatch_shape(meta):
     result = _dispatch("how many rows", meta)
@@ -174,6 +184,7 @@ def test_dispatch_requires_pipeline_false(meta):
 
 # ── Column extraction ──────────────────────────────────────────────────────────
 
+
 def test_extract_column_exact_match(meta):
     col = _extract_column("what is the mean of salary in the dataset", meta)
     assert col is not None
@@ -186,6 +197,7 @@ def test_extract_column_no_match(meta):
 
 
 # ── Hash stability ─────────────────────────────────────────────────────────────
+
 
 def test_hash_deterministic():
     assert _hash("How many rows?") == _hash("How many rows?")
@@ -201,6 +213,7 @@ def test_hash_length():
 
 # ── FastQueryEngine integration (mocked Redis) ────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_engine_cache_miss_then_set(meta, sample_df, tmp_path):
     """Engine should build metadata on cache miss and return a valid answer."""
@@ -209,8 +222,16 @@ async def test_engine_cache_miss_then_set(meta, sample_df, tmp_path):
     sample_df.to_csv(p, index=False)
 
     with (
-        patch("services.fast_query_engine.cache.get", new_callable=AsyncMock, return_value=None),
-        patch("services.fast_query_engine.cache.set", new_callable=AsyncMock, return_value=True),
+        patch(
+            "services.fast_query_engine.cache.get",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+        patch(
+            "services.fast_query_engine.cache.set",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
         patch(
             "services.fast_query_engine.ctx_mgr.get_or_build",
             new_callable=AsyncMock,
@@ -234,9 +255,18 @@ async def test_engine_cache_miss_then_set(meta, sample_df, tmp_path):
 async def test_engine_returns_cached_result(meta):
     """Engine returns cached result with from_cache=True."""
     engine = FastQueryEngine()
-    cached = {"answer": "The dataset has **6 rows**.", "data": {"rows": 6}, "from_cache": True, "requires_pipeline": False}
+    cached = {
+        "answer": "The dataset has **6 rows**.",
+        "data": {"rows": 6},
+        "from_cache": True,
+        "requires_pipeline": False,
+    }
 
-    with patch("services.fast_query_engine.cache.get", new_callable=AsyncMock, return_value=cached):
+    with patch(
+        "services.fast_query_engine.cache.get",
+        new_callable=AsyncMock,
+        return_value=cached,
+    ):
         result = await engine.answer(
             question="how many rows",
             dataset_id="ds-001",
@@ -253,8 +283,16 @@ async def test_engine_returns_requires_pipeline_when_no_metadata():
     engine = FastQueryEngine()
 
     with (
-        patch("services.fast_query_engine.cache.get", new_callable=AsyncMock, return_value=None),
-        patch("services.fast_query_engine.ctx_mgr.get_cached", new_callable=AsyncMock, return_value=None),
+        patch(
+            "services.fast_query_engine.cache.get",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+        patch(
+            "services.fast_query_engine.ctx_mgr.get_cached",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
     ):
         result = await engine.answer(
             question="how many rows",

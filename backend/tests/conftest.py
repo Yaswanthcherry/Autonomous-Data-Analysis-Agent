@@ -1,7 +1,7 @@
 """
 Test configuration — uses SQLite in-memory via aiosqlite
 """
-import pytest
+
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
@@ -33,6 +33,8 @@ async def override_get_db():
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def setup_db():
+    import models  # noqa: F401 - register ORM models before create_all
+
     async with engine_test.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield
@@ -44,6 +46,7 @@ async def setup_db():
 async def client():
     # Import app here to avoid circular import issues during setup
     from main import app
+
     app.dependency_overrides[get_db] = override_get_db
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"

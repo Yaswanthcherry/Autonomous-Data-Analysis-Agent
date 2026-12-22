@@ -2,6 +2,7 @@
 Redis cache service — async JSON cache with TTL, hit/miss logging, and pub/sub helpers.
 Uses redis.asyncio (already in requirements as redis==8.0.1).
 """
+
 from __future__ import annotations
 
 import json

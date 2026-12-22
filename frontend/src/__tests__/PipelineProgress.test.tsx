@@ -9,7 +9,7 @@ describe("PipelineProgress", () => {
 
   it("marks current stage as active", () => {
     render(<PipelineProgress stage="eda" progress={32} />);
-    expect(screen.getByText(/EDA/)).toBeInTheDocument();
+    expect(screen.getByText(/⟳\s*EDA/)).toBeInTheDocument();
   });
 
   it("renders all stages", () => {

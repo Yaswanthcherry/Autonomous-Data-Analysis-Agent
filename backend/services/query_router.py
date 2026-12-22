@@ -7,6 +7,7 @@ Query Router — classifies a natural-language question into one of three tiers:
 
 The router is purely keyword/pattern-based (no LLM) so it adds zero latency.
 """
+
 from __future__ import annotations
 
 import re
@@ -38,7 +39,7 @@ _FAST_PATTERNS: list[re.Pattern] = [
         r"\bcolumn names?\b",
         r"\bmean\b.*\bof\b",
         r"\baverage\b.*\bof\b",
-        r"\baverage\b",           # "What is the average salary?" — no 'of' required
+        r"\baverage\b",  # "What is the average salary?" — no 'of' required
         r"\bof\b.*\bmean\b",
         r"\bof\b.*\baverage\b",
         r"\bmin(imum)?\b.*\bof\b",
@@ -201,9 +202,11 @@ class QueryRouter:
         matched = None
 
         pool = (
-            _DEEP_PATTERNS if route == QueryRoute.DEEP_ANALYSIS
-            else _FAST_PATTERNS if route == QueryRoute.FAST_QUERY
-            else _ANALYSIS_PATTERNS
+            _DEEP_PATTERNS
+            if route == QueryRoute.DEEP_ANALYSIS
+            else (
+                _FAST_PATTERNS if route == QueryRoute.FAST_QUERY else _ANALYSIS_PATTERNS
+            )
         )
         for pattern in pool:
             if pattern.search(question):

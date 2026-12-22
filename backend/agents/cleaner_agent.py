@@ -10,6 +10,7 @@ Responsibilities (Single Responsibility: cleaning only):
 
 Returns cleaned DataFrame and detailed action log.
 """
+
 from __future__ import annotations
 
 import pandas as pd
@@ -25,7 +26,9 @@ class CleanerAgent:
     Maintains single responsibility while providing agent interface.
     """
 
-    def clean(self, df: pd.DataFrame, input_: CleanerInput) -> tuple[pd.DataFrame, CleanerOutput]:
+    def clean(
+        self, df: pd.DataFrame, input_: CleanerInput
+    ) -> tuple[pd.DataFrame, CleanerOutput]:
         logger.info(f"[{input_.job_id[:8]}] CleanerAgent running on shape {df.shape}")
 
         # Use existing service for core logic
@@ -99,7 +102,9 @@ class CleanerAgent:
                 task_id=f"clean:{input_.job_id}",
                 status="failed",
                 result={},
-                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                evidence=[
+                    {"dataset_id": dataset_id, "dataset_version": int(dataset_version)}
+                ],
                 errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
                 confidence=0.0,
                 correlation_id=correlation_id,

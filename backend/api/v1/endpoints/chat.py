@@ -8,12 +8,12 @@ Phase 1 upgrade:
 - All responses include route, latency_ms, and from_cache metadata.
 - Performance metrics are recorded via perf_logger.
 """
+
 from __future__ import annotations
 
 import asyncio
 import os
 import uuid
-import time
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -90,7 +90,11 @@ async def send_message(
         raise HTTPException(status_code=404, detail="Job not found")
 
     # ── Route the question ────────────────────────────────────────────────────
-    route = _query_router.route(body.message) if settings.ENABLE_QUERY_ROUTING else QueryRoute.ANALYSIS
+    route = (
+        _query_router.route(body.message)
+        if settings.ENABLE_QUERY_ROUTING
+        else QueryRoute.ANALYSIS
+    )
 
     from_cache = False
     llm_ms: float | None = None
@@ -120,8 +124,14 @@ async def send_message(
                 detail="Dataset not found",
             )
 
-        if settings.ENABLE_LANGGRAPH_WORKFLOW and dataset.file_path and os.path.exists(dataset.file_path):
-            analysis_ctx = await _build_db_context(job_id, db, deep=(route == QueryRoute.DEEP_ANALYSIS))
+        if (
+            settings.ENABLE_LANGGRAPH_WORKFLOW
+            and dataset.file_path
+            and os.path.exists(dataset.file_path)
+        ):
+            analysis_ctx = await _build_db_context(
+                job_id, db, deep=(route == QueryRoute.DEEP_ANALYSIS)
+            )
             wf_res = await asyncio.to_thread(
                 run_workflow_turn,
                 session_id=session_id,
@@ -294,6 +304,7 @@ async def get_history(
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
+
 
 async def _build_db_context(
     job_id: str,

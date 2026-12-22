@@ -3,7 +3,7 @@ LangGraph Agent Orchestration Workflow (Day 12 + Day 13).
 
 Combines:
 1. Checkpointing (`MemorySaver` in dev / `PostgresSaver` in prod) scoped strictly by `thread_id`.
-2. Dataset-aware `AnalysisMemory` per `session_id` (schema + compact analytical turns, no raw row dumps).
+2. Dataset-aware `AnalysisMemory` per `session_id` (schema + compact turns, no raw row dumps).
 3. Human-in-the-Loop (HITL) `interrupt()` approval gates before risky/state-mutating actions,
    resumable via `Command(resume="approved" | "rejected")`.
 4. Versioned dataset copies on all approved transformations (original dataset never mutated).
@@ -14,6 +14,7 @@ Combines:
    - `execute_read_only_analysis`: direct fast/analytical/follow-up/visualization queries
 6. Day 13 Bounded Retries & Structured Error Recovery (`execute_with_bounded_retry`).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -44,7 +45,6 @@ from app.orchestration.checkpointing import (
     extract_thread_scope,
     get_checkpointer,
 )
-from app.orchestration.contracts import build_agent_envelope
 from app.orchestration.retry_policy import execute_with_bounded_retry
 from app.orchestration.subgraphs import (
     ParallelAnalysisToolkit,
@@ -108,7 +108,9 @@ class AnalysisAgentState(TypedDict, total=False):
     data: Optional[dict[str, Any]]
     charts: list[dict[str, Any]]
     from_cache: bool
-    status: str  # "completed" | "partial" | "pending_approval" | "rejected" | "abstained" | "failed"
+    status: (
+        str  # completed | partial | pending_approval | rejected | abstained | failed
+    )
     error: Optional[str]
 
 
@@ -179,7 +181,11 @@ class AnalysisWorkflowRunner:
         self._compiled_checkpointer_id: Optional[int] = None
 
     def get_graph(self):
-        cp = self._custom_checkpointer if self._custom_checkpointer is not None else get_checkpointer()
+        cp = (
+            self._custom_checkpointer
+            if self._custom_checkpointer is not None
+            else get_checkpointer()
+        )
         if self._graph is None or self._compiled_checkpointer_id != id(cp):
             self._graph = self._build_graph(cp)
             self._compiled_checkpointer_id = id(cp)
@@ -201,7 +207,9 @@ class AnalysisWorkflowRunner:
         builder.add_node("handle_rejection", self._node_handle_rejection)
         builder.add_node("parallel_analysis", parallel_subgraph)
         builder.add_node("record_parallel_turn", self._node_record_parallel_turn)
-        builder.add_node("execute_read_only_analysis", self._node_execute_read_only_analysis)
+        builder.add_node(
+            "execute_read_only_analysis", self._node_execute_read_only_analysis
+        )
 
         builder.add_edge(START, "load_session_context")
         builder.add_edge("load_session_context", "classify_and_plan")
@@ -238,7 +246,9 @@ class AnalysisWorkflowRunner:
         session_id = state["session_id"]
         user_id = state.get("user_id")
         dataset_id = state.get("dataset_id") or ""
-        file_path = state.get("active_file_path") or state.get("original_file_path") or ""
+        file_path = (
+            state.get("active_file_path") or state.get("original_file_path") or ""
+        )
         file_type = state.get("file_type") or ""
         max_retries = state.get("max_retries")
         if max_retries is None:
@@ -247,7 +257,11 @@ class AnalysisWorkflowRunner:
         existing = self.memory.get(session_id, user_id=user_id)
 
         # Resolve active dataset from AnalysisMemory when follow-up omits dataset_id/file_path
-        if existing and existing.active_dataset_id and (not dataset_id or dataset_id == existing.active_dataset_id):
+        if (
+            existing
+            and existing.active_dataset_id
+            and (not dataset_id or dataset_id == existing.active_dataset_id)
+        ):
             dataset_id = existing.active_dataset_id
             file_path = existing.active_file_path or file_path
             orig_path = existing.original_file_path or file_path
@@ -418,13 +432,16 @@ class AnalysisWorkflowRunner:
         }
         raw_decision = interrupt(payload)
         decision = _normalize_decision(raw_decision)
+        act_type = state.get("proposed_action", {}).get("action_type")
         logger.info(
-            f"[hitl] thread={state['thread_id']} action={state.get('proposed_action', {}).get('action_type')} "
+            f"[hitl] thread={state['thread_id']} action={act_type} "
             f"decision={decision}"
         )
         return {"approval_decision": decision}
 
-    def _node_execute_approved_action(self, state: AnalysisAgentState) -> dict[str, Any]:
+    def _node_execute_approved_action(
+        self, state: AnalysisAgentState
+    ) -> dict[str, Any]:
         session_id = state["session_id"]
         user_id = state.get("user_id")
         dataset_id = state.get("dataset_id") or "dataset"
@@ -437,6 +454,7 @@ class AnalysisWorkflowRunner:
         max_retries = state.get("max_retries", 2)
 
         if risk_cat in ("drop_data", "overwrite_dataset"):
+
             def _clean_op():
                 df = load_dataframe(active_path, file_type)
                 df_new, summary = apply_versioned_cleaning(df, proposed)
@@ -447,7 +465,9 @@ class AnalysisWorkflowRunner:
                     dataset_id=dataset_id,
                     next_version=next_version,
                 )
-                new_meta = sanitize_schema_metadata(DatasetContextManager._build(df_new, new_path))
+                new_meta = sanitize_schema_metadata(
+                    DatasetContextManager._build(df_new, new_path)
+                )
                 return df_new, summary, next_version, new_path, new_meta
 
             op_res, retries, err = execute_with_bounded_retry(
@@ -456,9 +476,13 @@ class AnalysisWorkflowRunner:
                 max_retries=max_retries,
             )
             if err is not None or op_res is None:
+                err_msg = err["message"] if err else "unknown error"
                 return {
                     "status": "failed",
-                    "answer": f"Approved action failed cleanly after bounded retries: {err['message'] if err else 'unknown error'}",
+                    "answer": (
+                        "Approved action failed cleanly after bounded retries: "
+                        f"{err_msg}"
+                    ),
                     "node_errors": [to_python_native(err)] if err else [],
                     "retry_events": to_python_native(retries),
                     "error": err["message"] if err else "cleaning_failed",
@@ -479,12 +503,14 @@ class AnalysisWorkflowRunner:
                 f"(v{next_version}: {df_new.shape[0]} rows × {df_new.shape[1]} columns). "
                 f"Original dataset preserved unchanged."
             )
-            result_data = to_python_native({
-                "version": next_version,
-                "versioned_file_path": new_path,
-                "original_file_path": orig_path,
-                **summary,
-            })
+            result_data = to_python_native(
+                {
+                    "version": next_version,
+                    "versioned_file_path": new_path,
+                    "original_file_path": orig_path,
+                    **summary,
+                }
+            )
             self.memory.record_turn(
                 session_id=session_id,
                 question=state.get("question", ""),
@@ -506,15 +532,32 @@ class AnalysisWorkflowRunner:
             }
 
         if risk_cat == "ml_training":
+
             def _ml_op():
                 df = load_dataframe(active_path, file_type)
                 job_id = state.get("job_id") or session_id
-                plan = PlannerAgent().plan(df, PlannerInput(file_path=active_path, file_type=file_type, job_id=job_id))
-                if not plan.target_column or plan.task_type not in ("classification", "regression"):
-                    return {"skipped": True, "task_type": plan.task_type, "target_column": plan.target_column}
+                plan = PlannerAgent().plan(
+                    df,
+                    PlannerInput(
+                        file_path=active_path, file_type=file_type, job_id=job_id
+                    ),
+                )
+                if not plan.target_column or plan.task_type not in (
+                    "classification",
+                    "regression",
+                ):
+                    return {
+                        "skipped": True,
+                        "task_type": plan.task_type,
+                        "target_column": plan.target_column,
+                    }
                 ml_out = MLAgent().train(
                     df.copy(),
-                    MLInput(job_id=job_id, task_type=plan.task_type, target_column=plan.target_column),
+                    MLInput(
+                        job_id=job_id,
+                        task_type=plan.task_type,
+                        target_column=plan.target_column,
+                    ),
                 )
                 return {"skipped": False, "plan": plan, "ml_out": ml_out}
 
@@ -524,9 +567,10 @@ class AnalysisWorkflowRunner:
                 max_retries=max_retries,
             )
             if err is not None or op_res is None:
+                err_msg = err["message"] if err else "unknown error"
                 return {
                     "status": "failed",
-                    "answer": f"ML training failed cleanly: {err['message'] if err else 'unknown error'}",
+                    "answer": f"ML training failed cleanly: {err_msg}",
                     "node_errors": [to_python_native(err)] if err else [],
                     "retry_events": to_python_native(retries),
                     "error": err["message"] if err else "ml_failed",
@@ -534,9 +578,14 @@ class AnalysisWorkflowRunner:
             if op_res.get("skipped"):
                 answer = (
                     f"ML training skipped: detected task_type='{op_res['task_type']}' "
-                    f"with target='{op_res['target_column']}' which is not eligible for supervised training."
+                    f"with target='{op_res['target_column']}', "
+                    "which is not eligible for supervised training."
                 )
-                return {"status": "completed", "answer": answer, "data": {"task_type": op_res["task_type"]}}
+                return {
+                    "status": "completed",
+                    "answer": answer,
+                    "data": {"task_type": op_res["task_type"]},
+                }
 
             plan = op_res["plan"]
             ml_out = op_res["ml_out"]
@@ -548,14 +597,20 @@ class AnalysisWorkflowRunner:
             answer = (
                 f"Approved and completed ML training ({plan.task_type} on `{plan.target_column}`). "
                 f"Trained {len(models_summary)} models"
-                + (f"; best model: **{best.model_name}** ({best.metrics})." if best else ".")
+                + (
+                    f"; best model: **{best.model_name}** ({best.metrics})."
+                    if best
+                    else "."
+                )
             )
-            result_data = to_python_native({
-                "task_type": plan.task_type,
-                "target_column": plan.target_column,
-                "models": models_summary,
-                "best_model": best.model_name if best else None,
-            })
+            result_data = to_python_native(
+                {
+                    "task_type": plan.task_type,
+                    "target_column": plan.target_column,
+                    "models": models_summary,
+                    "best_model": best.model_name if best else None,
+                }
+            )
             self.memory.record_turn(
                 session_id=session_id,
                 question=state.get("question", ""),
@@ -574,6 +629,7 @@ class AnalysisWorkflowRunner:
             }
 
         if risk_cat == "export_sensitive_data":
+
             def _export_op():
                 df = load_dataframe(active_path, file_type)
                 orig = Path(orig_path)
@@ -589,9 +645,10 @@ class AnalysisWorkflowRunner:
                 max_retries=max_retries,
             )
             if err is not None or op_res is None:
+                err_msg = err["message"] if err else "unknown error"
                 return {
                     "status": "failed",
-                    "answer": f"Export failed cleanly: {err['message'] if err else 'unknown error'}",
+                    "answer": f"Export failed cleanly: {err_msg}",
                     "node_errors": [to_python_native(err)] if err else [],
                     "retry_events": to_python_native(retries),
                     "error": err["message"] if err else "export_failed",
@@ -601,12 +658,14 @@ class AnalysisWorkflowRunner:
                 f"Approved export: wrote {df.shape[0]} rows × {df.shape[1]} columns "
                 f"to `{export_path.name}`."
             )
-            result_data = to_python_native({
-                "export_path": str(export_path),
-                "rows": int(df.shape[0]),
-                "cols": int(df.shape[1]),
-                "sensitive_columns": proposed.get("sensitive_columns", []),
-            })
+            result_data = to_python_native(
+                {
+                    "export_path": str(export_path),
+                    "rows": int(df.shape[0]),
+                    "cols": int(df.shape[1]),
+                    "sensitive_columns": proposed.get("sensitive_columns", []),
+                }
+            )
             self.memory.record_turn(
                 session_id=session_id,
                 question=state.get("question", ""),
@@ -642,7 +701,9 @@ class AnalysisWorkflowRunner:
             "data": {"rejected_action": proposed},
         }
 
-    def _node_execute_read_only_analysis(self, state: AnalysisAgentState) -> dict[str, Any]:
+    def _node_execute_read_only_analysis(
+        self, state: AnalysisAgentState
+    ) -> dict[str, Any]:
         session_id = state["session_id"]
         user_id = state.get("user_id")
         question = state.get("question", "")
@@ -668,10 +729,11 @@ class AnalysisWorkflowRunner:
             max_retries=max_retries,
         )
         if load_err is not None or loaded is None:
+            err_msg = load_err["message"] if load_err else "unknown error"
             return {
                 "status": "failed",
                 "route": route,
-                "answer": f"Unable to read dataset cleanly: {load_err['message'] if load_err else 'unknown error'}",
+                "answer": f"Unable to read dataset cleanly: {err_msg}",
                 "node_errors": [to_python_native(load_err)] if load_err else [],
                 "retry_events": to_python_native(load_retries),
                 "error": load_err["message"] if load_err else "read_error",
@@ -682,7 +744,9 @@ class AnalysisWorkflowRunner:
 
         # 1. Visualization follow-up ("Visualize the results", "Plot survival by gender", etc.)
         if self._is_visualization_request(q_lower):
-            viz_res = self._execute_visualization(q_lower, df, schema_meta, followup_ctx)
+            viz_res = self._execute_visualization(
+                q_lower, df, schema_meta, followup_ctx
+            )
             if viz_res is not None:
                 self.memory.record_turn(
                     session_id=session_id,
@@ -705,9 +769,12 @@ class AnalysisWorkflowRunner:
                     "from_cache": False,
                 }
 
-        # 2. Analytical rate / grouped follow-up ("What is the survival rate?" -> "Now compare survival by gender")
+        # 2. Analytical rate / grouped follow-up
+        # (e.g. "What is the survival rate?" -> "Now compare survival by gender")
         if df is not None:
-            analytic_res = self._execute_analytical_followup(q_lower, df, schema_meta, followup_ctx)
+            analytic_res = self._execute_analytical_followup(
+                q_lower, df, schema_meta, followup_ctx
+            )
             if analytic_res is not None:
                 self.memory.record_turn(
                     session_id=session_id,
@@ -730,7 +797,10 @@ class AnalysisWorkflowRunner:
                 }
 
         # 3. FastQueryEngine deterministic dispatch (metadata/pandas stats)
-        if route in (QueryRoute.FAST_QUERY.value, QueryRoute.ANALYSIS.value) and schema_meta:
+        if (
+            route in (QueryRoute.FAST_QUERY.value, QueryRoute.ANALYSIS.value)
+            and schema_meta
+        ):
             fast_res = fast_dispatch(question, schema_meta, df)
             is_generic_describe = "Dataset overview:" in fast_res.get("answer", "")
             if not is_generic_describe or route == QueryRoute.FAST_QUERY.value:
@@ -782,7 +852,12 @@ class AnalysisWorkflowRunner:
     @staticmethod
     def _route_after_plan(
         state: AnalysisAgentState,
-    ) -> Literal["safe_fallback", "hitl_approval_gate", "parallel_analysis", "execute_read_only_analysis"]:
+    ) -> Literal[
+        "safe_fallback",
+        "hitl_approval_gate",
+        "parallel_analysis",
+        "execute_read_only_analysis",
+    ]:
         mode = state.get("workflow_mode")
         if mode == "safe_fallback":
             return "safe_fallback"
@@ -804,7 +879,12 @@ class AnalysisWorkflowRunner:
 
     @staticmethod
     def _is_visualization_request(q_lower: str) -> bool:
-        return bool(re.search(r"\b(visuali[sz]e|plot|chart|graph|bar\s*chart|histogram|draw)\b", q_lower))
+        return bool(
+            re.search(
+                r"\b(visuali[sz]e|plot|chart|graph|bar\s*chart|histogram|draw)\b",
+                q_lower,
+            )
+        )
 
     def _execute_analytical_followup(
         self,
@@ -813,7 +893,9 @@ class AnalysisWorkflowRunner:
         schema_meta: dict[str, Any],
         followup_ctx: dict[str, Any],
     ) -> Optional[dict[str, Any]]:
-        if any(kw in q_lower for kw in ("age group", "age groups", "age-wise", "age wise")):
+        if any(
+            kw in q_lower for kw in ("age group", "age groups", "age-wise", "age wise")
+        ):
             return None
 
         schema_cols = schema_meta.get("columns", [])
@@ -849,8 +931,13 @@ class AnalysisWorkflowRunner:
         is_survival_q = "surviv" in q_lower or (
             followup_ctx.get("inherited_topic") == "survival" and group_col is not None
         )
-        is_rate_q = any(w in q_lower for w in ("rate", "percentage", "percent", "proportion", "survival"))
-        is_compare_q = any(w in q_lower for w in ("compare", "comparison", "by ", "breakdown", "group"))
+        is_rate_q = any(
+            w in q_lower
+            for w in ("rate", "percentage", "percent", "proportion", "survival")
+        )
+        is_compare_q = any(
+            w in q_lower for w in ("compare", "comparison", "by ", "breakdown", "group")
+        )
 
         # Case A: Grouped comparison (e.g., "Now compare survival by gender")
         if group_col and target_col and (is_compare_q or is_rate_q):
@@ -865,8 +952,14 @@ class AnalysisWorkflowRunner:
                 .agg(mean="mean", count="count")
                 .reset_index()
             )
-            is_binary = set(temp[target_col].dropna().unique()).issubset({0, 1, 0.0, 1.0})
-            metric_label = "survival_rate_pct" if (is_survival_q or is_binary) else f"mean_{target_col}"
+            is_binary = set(temp[target_col].dropna().unique()).issubset(
+                {0, 1, 0.0, 1.0}
+            )
+            metric_label = (
+                "survival_rate_pct"
+                if (is_survival_q or is_binary)
+                else f"mean_{target_col}"
+            )
 
             records: list[dict[str, Any]] = []
             lines: list[str] = []
@@ -876,19 +969,23 @@ class AnalysisWorkflowRunner:
                 cnt = int(row["count"])
                 if is_survival_q or is_binary:
                     pct = round(raw_mean * 100, 2)
-                    records.append({
-                        group_col: grp_val,
-                        "rate_pct": pct,
-                        "count": cnt,
-                    })
+                    records.append(
+                        {
+                            group_col: grp_val,
+                            "rate_pct": pct,
+                            "count": cnt,
+                        }
+                    )
                     lines.append(f"- **{grp_val}**: {pct:.2f}% ({cnt} records)")
                 else:
                     val = round(raw_mean, 4)
-                    records.append({
-                        group_col: grp_val,
-                        "mean": val,
-                        "count": cnt,
-                    })
+                    records.append(
+                        {
+                            group_col: grp_val,
+                            "mean": val,
+                            "count": cnt,
+                        }
+                    )
                     lines.append(f"- **{grp_val}**: {val:.4f} ({cnt} records)")
 
             title_metric = "Survival rate" if is_survival_q else f"{target_col}"
@@ -944,7 +1041,9 @@ class AnalysisWorkflowRunner:
         last_data = followup_ctx.get("last_result_data") or {}
 
         # Case 1: Visualize prior grouped comparison results (e.g. "Visualize the results")
-        if last_data.get("analysis") == "grouped_comparison" and last_data.get("groups"):
+        if last_data.get("analysis") == "grouped_comparison" and last_data.get(
+            "groups"
+        ):
             group_col = last_data["group_column"]
             target_col = last_data["target_column"]
             is_pct = last_data.get("is_percentage", False)
@@ -974,7 +1073,10 @@ class AnalysisWorkflowRunner:
                 },
             }
             return {
-                "answer": f"Generated bar chart: **{title}** comparing {len(x_vals)} groups ({', '.join(x_vals)}).",
+                "answer": (
+                    f"Generated bar chart: **{title}** comparing "
+                    f"{len(x_vals)} groups ({', '.join(x_vals)})."
+                ),
                 "resolved_columns": [target_col, group_col],
                 "data": {"chart_title": title, "groups": groups},
                 "charts": [chart],
@@ -991,12 +1093,21 @@ class AnalysisWorkflowRunner:
                 "title": title,
                 "chart_type": "bar",
                 "plotly_json": {
-                    "data": [{"type": "bar", "x": [f"{target_col}=1", f"{target_col}=0"], "y": [pos, neg]}],
+                    "data": [
+                        {
+                            "type": "bar",
+                            "x": [f"{target_col}=1", f"{target_col}=0"],
+                            "y": [pos, neg],
+                        }
+                    ],
                     "layout": {"title": title, "yaxis": {"title": "Count"}},
                 },
             }
             return {
-                "answer": f"Generated distribution chart for `{target_col}` ({pos} positive, {neg} negative).",
+                "answer": (
+                    f"Generated distribution chart for `{target_col}` "
+                    f"({pos} positive, {neg} negative)."
+                ),
                 "resolved_columns": [target_col],
                 "data": {"chart_title": title},
                 "charts": [chart],
@@ -1016,7 +1127,10 @@ class AnalysisWorkflowRunner:
                         "chart_type": "histogram",
                         "plotly_json": {
                             "data": [{"type": "histogram", "x": vals, "name": col}],
-                            "layout": {"title": f"Distribution of {col}", "xaxis": {"title": col}},
+                            "layout": {
+                                "title": f"Distribution of {col}",
+                                "xaxis": {"title": col},
+                            },
                         },
                     }
                 else:
@@ -1025,8 +1139,17 @@ class AnalysisWorkflowRunner:
                         "title": f"Counts of {col}",
                         "chart_type": "bar",
                         "plotly_json": {
-                            "data": [{"type": "bar", "x": vc.index.tolist(), "y": vc.values.tolist()}],
-                            "layout": {"title": f"Counts of {col}", "xaxis": {"title": col}},
+                            "data": [
+                                {
+                                    "type": "bar",
+                                    "x": vc.index.tolist(),
+                                    "y": vc.values.tolist(),
+                                }
+                            ],
+                            "layout": {
+                                "title": f"Counts of {col}",
+                                "xaxis": {"title": col},
+                            },
                         },
                     }
                 return {
@@ -1077,7 +1200,9 @@ class AnalysisWorkflowRunner:
             def _call_ai():
                 ai = AIService()
                 return _run_coro_sync(
-                    ai.answer_question(question=question, context=enriched_context, history=history)
+                    ai.answer_question(
+                        question=question, context=enriched_context, history=history
+                    )
                 )
 
             ai_answer, retries, err_record = execute_with_bounded_retry(
@@ -1087,15 +1212,19 @@ class AnalysisWorkflowRunner:
             )
             if ai_answer is not None:
                 return ai_answer, retries, None
-            logger.warning(f"[workflow] AIService fallback triggered after bounded retries: {err_record}")
+            logger.warning(
+                f"[workflow] AIService fallback triggered after bounded retries: {err_record}"
+            )
 
         col_names = [c["name"] for c in schema_summary if c.get("name")]
         fallback_answer = (
             f"Active dataset `{followup_ctx.get('active_dataset_id')}` "
             f"(v{followup_ctx.get('active_version', 0)}, "
-            f"{followup_ctx.get('row_count', 'N/A')} rows × {followup_ctx.get('col_count', 'N/A')} cols, "
+            f"{followup_ctx.get('row_count', 'N/A')} rows × "
+            f"{followup_ctx.get('col_count', 'N/A')} cols, "
             f"columns: {', '.join(col_names[:10])}). "
-            f"Follow-up context resolved for columns: {followup_ctx.get('effective_columns') or 'none specified'}."
+            "Follow-up context resolved for columns: "
+            f"{followup_ctx.get('effective_columns') or 'none specified'}."
         )
         return fallback_answer, retries, err_record
 

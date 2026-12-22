@@ -5,7 +5,7 @@ from sqlalchemy import select
 from core.database import get_db
 from core.dependencies import get_current_user
 from models.user import User
-from models.analysis import AnalysisJob, Report
+from models.analysis import Report
 import os
 
 router = APIRouter()

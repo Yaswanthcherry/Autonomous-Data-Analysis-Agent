@@ -1,6 +1,7 @@
 """
 Structured logging with Loguru — request correlation IDs and distributed tracing
 """
+
 import os
 import sys
 import uuid
@@ -9,9 +10,10 @@ from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-
 # Context variables for distributed tracing
-trace_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="")
+trace_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "trace_id", default=""
+)
 span_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("span_id", default="")
 job_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("job_id", default="")
 
@@ -43,7 +45,7 @@ def setup_logging():
         compression="zip",
         level="INFO",
         serialize=True,  # JSON output
-        enqueue=True,    # thread-safe
+        enqueue=True,  # thread-safe
     )
 
 
@@ -117,7 +119,9 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         trace_id_var.set(trace_id)
         span_id_var.set(request_id)
 
-        with logger.contextualize(request_id=request_id, trace_id=trace_id, span_id=request_id):
+        with logger.contextualize(
+            request_id=request_id, trace_id=trace_id, span_id=request_id
+        ):
             logger.info(f"→ {request.method} {request.url.path}")
             try:
                 response = await call_next(request)

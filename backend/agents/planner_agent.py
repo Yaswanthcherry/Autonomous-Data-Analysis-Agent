@@ -10,6 +10,7 @@ Responsibilities (Single Responsibility: planning only):
 
 Does NOT modify data. Does NOT call external APIs.
 """
+
 from __future__ import annotations
 
 import pandas as pd
@@ -18,19 +19,44 @@ from loguru import logger
 
 from agents.schemas import PlannerInput, PlannerOutput
 
-
-# Keywords that strongly indicate the target column
-_TARGET_KEYWORDS: frozenset[str] = frozenset({
-    "target", "label", "class", "outcome", "y", "result",
-    "churn", "status", "survived", "default", "fraud",
-    "price", "salary", "revenue", "sales", "cost", "score",
-    "rating", "value", "demand", "quantity",
-})
+# Ordered by target priority so selection is deterministic across processes.
+_TARGET_KEYWORDS: tuple[str, ...] = (
+    "target",
+    "label",
+    "class",
+    "outcome",
+    "y",
+    "result",
+    "churn",
+    "status",
+    "survived",
+    "default",
+    "fraud",
+    "price",
+    "salary",
+    "revenue",
+    "sales",
+    "cost",
+    "score",
+    "rating",
+    "value",
+    "demand",
+    "quantity",
+)
 
 # Keywords that indicate time-series datasets
-_DATETIME_TARGET_KEYWORDS: frozenset[str] = frozenset({
-    "date", "time", "timestamp", "datetime", "period", "month", "year", "week",
-})
+_DATETIME_TARGET_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "date",
+        "time",
+        "timestamp",
+        "datetime",
+        "period",
+        "month",
+        "year",
+        "week",
+    }
+)
 
 
 class PlannerAgent:
@@ -84,7 +110,8 @@ class PlannerAgent:
         # Time-series: any datetime column or datetime-named column
         dt_cols = df.select_dtypes(include=["datetime64"]).columns.tolist()
         dt_named = [
-            c for c in df.columns
+            c
+            for c in df.columns
             if any(kw in c.lower() for kw in _DATETIME_TARGET_KEYWORDS)
         ]
         if dt_cols or dt_named:
@@ -112,7 +139,12 @@ class PlannerAgent:
     def _recommend_steps(
         self, df: pd.DataFrame, task_type: str, target: str | None
     ) -> list[str]:
-        steps: list[str] = ["profile_dataset", "clean_data", "detect_anomalies", "run_eda"]
+        steps: list[str] = [
+            "profile_dataset",
+            "clean_data",
+            "detect_anomalies",
+            "run_eda",
+        ]
 
         # Visualization always included
         steps.append("generate_visualizations")
@@ -129,13 +161,15 @@ class PlannerAgent:
             steps.append("select_best_model")
 
         # Always generate insights + report
-        steps.extend([
-            "generate_ai_findings",
-            "generate_feature_recommendations",
-            "generate_business_insights",
-            "generate_executive_summary",
-            "export_pdf_report",
-        ])
+        steps.extend(
+            [
+                "generate_ai_findings",
+                "generate_feature_recommendations",
+                "generate_business_insights",
+                "generate_executive_summary",
+                "export_pdf_report",
+            ]
+        )
         return steps
 
     def _dataset_summary(
@@ -163,7 +197,9 @@ class PlannerAgent:
             summary["target_unique_values"] = int(col.nunique())
             if task_type == "classification":
                 vc = col.value_counts(normalize=True).round(3).to_dict()
-                summary["class_distribution"] = {str(k): float(v) for k, v in vc.items()}
+                summary["class_distribution"] = {
+                    str(k): float(v) for k, v in vc.items()
+                }
 
         return summary
 

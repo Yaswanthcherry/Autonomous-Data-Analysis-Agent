@@ -5,6 +5,7 @@ Provides session-scoped multi-turn dataset queries (`POST /agent/query`),
 interrupt approval/rejection (`POST /agent/resume`), and session memory inspection
 (`GET /agent/session/{session_id}`).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -84,7 +85,9 @@ async def agent_query(
         file_type = dataset.file_type
     else:
         try:
-            existing = analysis_memory.get(body.session_id, user_id=str(current_user.id))
+            existing = analysis_memory.get(
+                body.session_id, user_id=str(current_user.id)
+            )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
         if not existing or not existing.active_dataset_id:

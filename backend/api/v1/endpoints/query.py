@@ -8,13 +8,13 @@ POST /query/{job_id}
 
 All tiers return the same QueryResult schema so the frontend can handle them uniformly.
 """
+
 from __future__ import annotations
 
 import asyncio
 import os
-import time
 import uuid
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -66,7 +66,11 @@ async def query_job(
         raise HTTPException(status_code=404, detail="Job not found")
 
     # ── Determine route ───────────────────────────────────────────────────────
-    route = _router.route(body.question) if settings.ENABLE_QUERY_ROUTING else QueryRoute.ANALYSIS
+    route = (
+        _router.route(body.question)
+        if settings.ENABLE_QUERY_ROUTING
+        else QueryRoute.ANALYSIS
+    )
     session_id = body.session_id or f"job:{job_id}"
 
     async with PerfTimer() as timer:
@@ -102,7 +106,9 @@ async def query_job(
         from_cache=result.get("from_cache", False),
         requires_pipeline=result.get("requires_pipeline", False),
         latency_ms=round(timer.elapsed_ms, 2),
-        llm_latency_ms=round(timer.llm_elapsed_ms, 2) if timer.llm_elapsed_ms > 0 else None,
+        llm_latency_ms=(
+            round(timer.llm_elapsed_ms, 2) if timer.llm_elapsed_ms > 0 else None
+        ),
         data=result.get("data"),
         request_id=request_id,
         status=result.get("status", "completed"),
@@ -161,6 +167,7 @@ async def resume_query_approval(
 
 # ── Internal handlers ──────────────────────────────────────────────────────────
 
+
 async def _handle_question(
     question: str,
     route: QueryRoute,
@@ -172,12 +179,15 @@ async def _handle_question(
     timer: PerfTimer,
 ) -> dict:
     """Dispatch to the correct handler tier and return a raw result dict."""
-    dataset_result = await db.execute(
-        select(Dataset).where(Dataset.id == dataset_id)
-    )
+    dataset_result = await db.execute(select(Dataset).where(Dataset.id == dataset_id))
     dataset = dataset_result.scalar_one_or_none()
 
-    if settings.ENABLE_LANGGRAPH_WORKFLOW and dataset and dataset.file_path and os.path.exists(dataset.file_path):
+    if (
+        settings.ENABLE_LANGGRAPH_WORKFLOW
+        and dataset
+        and dataset.file_path
+        and os.path.exists(dataset.file_path)
+    ):
         context_data = await _build_context(
             job_id,
             db,
@@ -238,7 +248,9 @@ async def _build_context(job_id: str, db: AsyncSession, deep: bool) -> dict:
     Build context dict for AI answering.
     deep=True includes ML model results and report; deep=False is lighter.
     """
-    results_q = await db.execute(select(AnalysisResult).where(AnalysisResult.job_id == job_id))
+    results_q = await db.execute(
+        select(AnalysisResult).where(AnalysisResult.job_id == job_id)
+    )
     results = results_q.scalars().all()
 
     models_list: list = []
@@ -252,7 +264,10 @@ async def _build_context(job_id: str, db: AsyncSession, deep: bool) -> dict:
 
     return {
         "results": [{"type": r.result_type, "data": r.data} for r in results],
-        "models": [{"name": m.model_name, "metrics": m.metrics, "is_best": m.is_best} for m in models_list],
+        "models": [
+            {"name": m.model_name, "metrics": m.metrics, "is_best": m.is_best}
+            for m in models_list
+        ],
         "summary": report.executive_summary if report else None,
         "insights": report.business_insights if report else None,
     }

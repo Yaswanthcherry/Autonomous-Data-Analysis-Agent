@@ -6,6 +6,7 @@ and a clean production hook for `PostgresSaver` (via `langgraph-checkpoint-postg
 Enforces strict `thread_id` scoping per `session_id` (and optional `user_id`)
 to prevent cross-session memory leakage.
 """
+
 from __future__ import annotations
 
 import os
@@ -22,9 +23,13 @@ from core.config import settings
 def _normalize_postgres_dsn(dsn: str) -> str:
     """Convert SQLAlchemy asyncpg/psycopg2 DSNs into a standard libpq/psycopg URI."""
     cleaned = dsn.strip()
-    for prefix in ("postgresql+asyncpg://", "postgresql+psycopg2://", "postgresql+psycopg://"):
+    for prefix in (
+        "postgresql+asyncpg://",
+        "postgresql+psycopg2://",
+        "postgresql+psycopg://",
+    ):
         if cleaned.startswith(prefix):
-            return "postgresql://" + cleaned[len(prefix):]
+            return "postgresql://" + cleaned[len(prefix) :]
     return cleaned
 
 
@@ -69,10 +74,14 @@ def create_checkpointer(
         postgres_uri: Optional PostgreSQL connection string when using "postgres".
     """
     chosen_backend = (
-        backend
-        or os.getenv("CHECKPOINTER_BACKEND")
-        or getattr(settings, "CHECKPOINTER_BACKEND", "memory")
-    ).strip().lower()
+        (
+            backend
+            or os.getenv("CHECKPOINTER_BACKEND")
+            or getattr(settings, "CHECKPOINTER_BACKEND", "memory")
+        )
+        .strip()
+        .lower()
+    )
 
     if chosen_backend == "memory":
         logger.debug("[checkpointing] Using MemorySaver for local checkpointing")
@@ -106,11 +115,17 @@ class CheckpointerRegistry:
     ) -> BaseCheckpointSaver:
         with self._lock:
             target_backend = (
-                backend
-                or os.getenv("CHECKPOINTER_BACKEND")
-                or getattr(settings, "CHECKPOINTER_BACKEND", "memory")
-            ).strip().lower()
-            if self._checkpointer is None or (backend is not None and self._backend != target_backend):
+                (
+                    backend
+                    or os.getenv("CHECKPOINTER_BACKEND")
+                    or getattr(settings, "CHECKPOINTER_BACKEND", "memory")
+                )
+                .strip()
+                .lower()
+            )
+            if self._checkpointer is None or (
+                backend is not None and self._backend != target_backend
+            ):
                 self._checkpointer = create_checkpointer(
                     backend=target_backend,
                     postgres_uri=postgres_uri,
@@ -147,7 +162,9 @@ def build_thread_id(session_id: str, user_id: Optional[str] = None) -> str:
     (and `user_id` when available) to prevent cross-session memory leakage.
     """
     if not session_id or not str(session_id).strip():
-        raise ValueError("A non-empty session_id is required to scope LangGraph thread_id")
+        raise ValueError(
+            "A non-empty session_id is required to scope LangGraph thread_id"
+        )
 
     clean_session = str(session_id).strip()
     if any(ch in clean_session for ch in ("\n", "\r", "\x00")):
@@ -169,11 +186,11 @@ def extract_thread_scope(thread_id: str) -> dict[str, Optional[str]]:
 
     tid = str(thread_id).strip()
     if tid.startswith("user:") and ":session:" in tid:
-        remainder = tid[len("user:"):]
+        remainder = tid[len("user:") :]
         user_part, session_part = remainder.split(":session:", 1)
         return {"user_id": user_part or None, "session_id": session_part or None}
     if tid.startswith("session:"):
-        return {"user_id": None, "session_id": tid[len("session:"):] or None}
+        return {"user_id": None, "session_id": tid[len("session:") :] or None}
     return {"user_id": None, "session_id": tid}
 
 

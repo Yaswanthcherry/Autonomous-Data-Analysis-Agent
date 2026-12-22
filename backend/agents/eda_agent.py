@@ -10,10 +10,10 @@ Responsibilities (Single Responsibility: EDA only):
 
 Does NOT modify data. Does NOT call external APIs.
 """
+
 from __future__ import annotations
 
 import pandas as pd
-import numpy as np
 from loguru import logger
 
 from agents.schemas import EDAInput, EDAOutput
@@ -44,7 +44,10 @@ class EDAAgent:
             class_balance={str(k): v for k, v in eda_dict["class_balance"].items()},
         )
 
-        logger.info(f"[{input_.job_id[:8]}] EDA complete: task={output.task_type}, target={output.target_candidate}")
+        logger.info(
+            f"[{input_.job_id[:8]}] EDA complete: "
+            f"task={output.task_type}, target={output.target_candidate}"
+        )
         return output
 
     def run_with_envelope(
@@ -90,7 +93,9 @@ class EDAAgent:
                 task_id=f"eda:{input_.job_id}",
                 status="failed",
                 result={},
-                evidence=[{"dataset_id": dataset_id, "dataset_version": int(dataset_version)}],
+                evidence=[
+                    {"dataset_id": dataset_id, "dataset_version": int(dataset_version)}
+                ],
                 errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
                 confidence=0.0,
                 correlation_id=correlation_id,

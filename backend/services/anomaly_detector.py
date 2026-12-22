@@ -1,6 +1,7 @@
 """
 Anomaly detection — IQR, Z-score, Isolation Forest
 """
+
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import IsolationForest
@@ -19,11 +20,7 @@ class AnomalyDetector:
                 return {
                     "iqr": {},
                     "zscore": {},
-                    "isolation_forest": {
-                        "count": 0,
-                        "pct": 0,
-                        "indices": []
-                    }
+                    "isolation_forest": {"count": 0, "pct": 0, "indices": []},
                 }
 
             # Remove invalid values
@@ -55,8 +52,8 @@ class AnomalyDetector:
                     "count": 0,
                     "pct": 0,
                     "indices": [],
-                    "error": str(e)
-                }
+                    "error": str(e),
+                },
             }
 
     def _iqr_outliers(self, df: pd.DataFrame):
@@ -93,10 +90,7 @@ class AnomalyDetector:
                 std = df[col].std()
 
                 if std == 0 or np.isnan(std):
-                    outlier_info[col] = {
-                        "count": 0,
-                        "pct": 0
-                    }
+                    outlier_info[col] = {"count": 0, "pct": 0}
                     continue
 
                 z = np.abs((df[col] - df[col].mean()) / std)
@@ -118,26 +112,21 @@ class AnomalyDetector:
 
             if len(df) < 20:
                 logger.warning("Dataset too small for Isolation Forest.")
-                return {
-                    "count": 0,
-                    "pct": 0,
-                    "indices": []
-                }
+                return {"count": 0, "pct": 0, "indices": []}
 
             logger.info("Training Isolation Forest...")
 
             clf = IsolationForest(
-                contamination=0.05,
-                random_state=42,
-                n_estimators=100,
-                n_jobs=1
+                contamination=0.05, random_state=42, n_estimators=100, n_jobs=1
             )
 
             preds = clf.fit_predict(df)
 
             anomaly_indices = np.where(preds == -1)[0].tolist()
 
-            logger.info(f"Isolation Forest finished. Found {len(anomaly_indices)} anomalies.")
+            logger.info(
+                f"Isolation Forest finished. Found {len(anomaly_indices)} anomalies."
+            )
 
             return {
                 "count": len(anomaly_indices),
@@ -148,9 +137,4 @@ class AnomalyDetector:
         except Exception as e:
             logger.exception(f"Isolation Forest failed: {e}")
 
-            return {
-                "count": 0,
-                "pct": 0,
-                "indices": [],
-                "error": str(e)
-            }
+            return {"count": 0, "pct": 0, "indices": [], "error": str(e)}

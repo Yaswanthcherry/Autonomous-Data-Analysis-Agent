@@ -1,6 +1,7 @@
 """
 Dataset profiling service — shape, dtypes, nulls, statistics, cardinality
 """
+
 import pandas as pd
 import numpy as np
 from loguru import logger
@@ -28,30 +29,36 @@ class DataProfiler:
 
             if pd.api.types.is_numeric_dtype(series):
                 desc = series.describe()
-                col_info.update({
-                    "kind": "numeric",
-                    "mean": self._safe_float(desc.get("mean")),
-                    "std": self._safe_float(desc.get("std")),
-                    "min": self._safe_float(desc.get("min")),
-                    "q25": self._safe_float(desc.get("25%")),
-                    "median": self._safe_float(desc.get("50%")),
-                    "q75": self._safe_float(desc.get("75%")),
-                    "max": self._safe_float(desc.get("max")),
-                    "skewness": self._safe_float(series.skew()),
-                    "kurtosis": self._safe_float(series.kurtosis()),
-                })
+                col_info.update(
+                    {
+                        "kind": "numeric",
+                        "mean": self._safe_float(desc.get("mean")),
+                        "std": self._safe_float(desc.get("std")),
+                        "min": self._safe_float(desc.get("min")),
+                        "q25": self._safe_float(desc.get("25%")),
+                        "median": self._safe_float(desc.get("50%")),
+                        "q75": self._safe_float(desc.get("75%")),
+                        "max": self._safe_float(desc.get("max")),
+                        "skewness": self._safe_float(series.skew()),
+                        "kurtosis": self._safe_float(series.kurtosis()),
+                    }
+                )
             elif pd.api.types.is_datetime64_any_dtype(series):
-                col_info.update({
-                    "kind": "datetime",
-                    "min": str(series.min()),
-                    "max": str(series.max()),
-                })
+                col_info.update(
+                    {
+                        "kind": "datetime",
+                        "min": str(series.min()),
+                        "max": str(series.max()),
+                    }
+                )
             else:
                 top_values = series.value_counts().head(5).to_dict()
-                col_info.update({
-                    "kind": "categorical",
-                    "top_values": {str(k): int(v) for k, v in top_values.items()},
-                })
+                col_info.update(
+                    {
+                        "kind": "categorical",
+                        "top_values": {str(k): int(v) for k, v in top_values.items()},
+                    }
+                )
 
             profile["columns"].append(col_info)
 
