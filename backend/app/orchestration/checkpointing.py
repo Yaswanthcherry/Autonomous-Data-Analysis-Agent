@@ -88,13 +88,14 @@ def create_checkpointer(
         return MemorySaver()
 
     if chosen_backend == "postgres":
-        dsn = (
-            postgres_uri
-            or os.getenv("CHECKPOINTER_POSTGRES_URI")
-            or getattr(settings, "CHECKPOINTER_POSTGRES_URI", "")
-        )
-        if not dsn and settings.DATABASE_URL.startswith("postgresql"):
-            dsn = settings.DATABASE_URL
+        if postgres_uri is not None:
+            dsn = postgres_uri
+        else:
+            dsn = os.getenv("CHECKPOINTER_POSTGRES_URI") or getattr(
+                settings, "CHECKPOINTER_POSTGRES_URI", ""
+            )
+            if not dsn and settings.DATABASE_URL.startswith("postgresql"):
+                dsn = settings.DATABASE_URL
         return _create_postgres_saver(dsn)
 
     raise ValueError(f"Unsupported checkpointer backend: '{chosen_backend}'")
