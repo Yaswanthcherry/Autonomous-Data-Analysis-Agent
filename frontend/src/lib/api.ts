@@ -88,6 +88,35 @@ export interface ProposedAction {
 
 export type CoordinationStatus = "complete" | "degraded_partial" | "conflict_flagged";
 
+export type ParseMode =
+  | "llm_structured"
+  | "repaired_json"
+  | "deterministic_fallback"
+  | "short_circuit_degraded";
+
+export interface GroundedMetric {
+  metric_name: string;
+  value: number | string;
+  source_agent: "profiler" | "eda" | "anomaly" | "cleaner";
+  column?: string | null;
+}
+
+export interface StructuredAnalyticsResponse {
+  dataset_id: string;
+  dataset_version?: string | null;
+  coordination_status: CoordinationStatus;
+  summary: string;
+  grounded_metrics: GroundedMetric[];
+  key_findings: string[];
+  risk_warnings: string[];
+  unavailable_analyses: string[];
+  conflicts: Array<Record<string, unknown>>;
+  confidence: number;
+  requires_human_approval: boolean;
+  parse_mode: ParseMode;
+  repair_attempts: number;
+}
+
 export interface ChatResponse {
   role: "assistant" | "user";
   content: string;
@@ -107,6 +136,8 @@ export interface ChatResponse {
   conflicts_detected?: Array<Record<string, unknown>>;
   contract_violations?: Array<Record<string, unknown>>;
   final_report?: Record<string, unknown> | null;
+  structured_output?: StructuredAnalyticsResponse | null;
+  output_validation_errors?: Array<Record<string, unknown>>;
 }
 
 export const chatApi = {

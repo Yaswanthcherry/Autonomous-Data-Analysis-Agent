@@ -72,6 +72,8 @@ class ChatResponse(BaseModel):
     conflicts_detected: list[dict[str, Any]] = Field(default_factory=list)
     contract_violations: list[dict[str, Any]] = Field(default_factory=list)
     final_report: Optional[dict[str, Any]] = None
+    structured_output: Optional[dict[str, Any]] = None
+    output_validation_errors: list[dict[str, Any]] = Field(default_factory=list)
 
 
 @router.post("/{job_id}/message", response_model=ChatResponse)
@@ -110,6 +112,8 @@ async def send_message(
     conflicts_detected: list[dict[str, Any]] = []
     contract_violations: list[dict[str, Any]] = []
     final_report: Optional[dict[str, Any]] = None
+    structured_output: Optional[dict[str, Any]] = None
+    output_validation_errors: list[dict[str, Any]] = []
 
     async with PerfTimer() as timer:
         dataset_id = str(job.dataset_id)
@@ -154,6 +158,8 @@ async def send_message(
             conflicts_detected = wf_res.get("conflicts_detected") or []
             contract_violations = wf_res.get("contract_violations") or []
             final_report = wf_res.get("final_report")
+            structured_output = wf_res.get("structured_output")
+            output_validation_errors = wf_res.get("output_validation_errors") or []
             route = wf_res.get("route", route)
             answer = wf_res["answer"]
             from_cache = wf_res.get("from_cache", False)
@@ -226,6 +232,8 @@ async def send_message(
         conflicts_detected=conflicts_detected,
         contract_violations=contract_violations,
         final_report=final_report,
+        structured_output=structured_output,
+        output_validation_errors=output_validation_errors,
     )
 
 
@@ -282,6 +290,8 @@ async def resume_chat_approval(
         conflicts_detected=wf_res.get("conflicts_detected") or [],
         contract_violations=wf_res.get("contract_violations") or [],
         final_report=wf_res.get("final_report"),
+        structured_output=wf_res.get("structured_output"),
+        output_validation_errors=wf_res.get("output_validation_errors") or [],
     )
 
 

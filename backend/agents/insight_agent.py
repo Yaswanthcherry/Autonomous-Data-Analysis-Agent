@@ -101,36 +101,84 @@ class InsightAgent:
         input_: InsightInput,
         *,
         dataset_id: str = "",
-        dataset_version: int = 0,
+        dataset_version: int | str = 0,
         session_id: str | None = None,
         correlation_id: str | None = None,
+        raw_llm_output: object | None = None,
+        llm_repair_fn=None,
+        conflicts: list | None = None,
+        coordination_status: str = "complete",
+        unavailable_analyses: list[str] | None = None,
+        requires_human_approval: bool = False,
+        max_retries: int = 2,
     ):
         """
         Generate insights (via AIService when configured, or grounded deterministic
-        synthesis offline) and emit a validated `AgentMessageEnvelope`.
+        synthesis offline), validate into `StructuredAnalyticsResponse`, and emit
+        a validated `AgentMessageEnvelope`.
         """
         from app.orchestration.contracts import build_agent_envelope
+        from app.orchestration.structured_output import (
+            parse_and_validate_analytics_output,
+        )
         from core.config import settings
 
         try:
             used_llm = False
             fallback_reason: str | None = None
-            if settings.GROQ_API_KEY:
+            raw_for_structured: object | None = raw_llm_output
+            llm_out: InsightOutput | None = None
+
+            if raw_for_structured is None and settings.GROQ_API_KEY:
                 try:
-                    out = self.generate(
+                    llm_out = self.generate(
                         profile, cleaning, anomalies, eda, model_results, input_
                     )
-                    payload = out.model_dump()
-                    confidence = 0.85
                     used_llm = True
+                    raw_for_structured = llm_out.findings
                 except Exception as llm_exc:
                     logger.warning(
                         f"[{input_.job_id[:8]}] LLM insights unavailable ({llm_exc}); "
-                        f"falling back to grounded deterministic synthesis"
+                        "falling back to grounded deterministic synthesis"
                     )
                     fallback_reason = str(llm_exc)
 
-            if not used_llm:
+            safe_ds_id = dataset_id or input_.job_id or "dataset"
+            structured_resp, validation_errors = parse_and_validate_analytics_output(
+                raw_for_structured,
+                dataset_id=safe_ds_id,
+                dataset_version=dataset_version,
+                profile_result=profile or None,
+                eda_result=eda or None,
+                anomaly_result=anomalies or None,
+                conflicts=conflicts,
+                coordination_status=coordination_status,
+                unavailable_analyses=unavailable_analyses,
+                requires_human_approval=requires_human_approval,
+                llm_repair_fn=llm_repair_fn,
+                max_retries=max_retries,
+            )
+
+            if llm_out is not None:
+                payload = llm_out.model_dump()
+                confidence = 0.85
+            elif structured_resp.parse_mode in ("llm_structured", "repaired_json"):
+                used_llm = True
+                findings_text = (
+                    "; ".join(structured_resp.key_findings) or structured_resp.summary
+                )
+                payload = {
+                    "job_id": input_.job_id,
+                    "findings": findings_text,
+                    "feature_recommendations": (
+                        "; ".join(structured_resp.risk_warnings)
+                        or "Inspect skewed and high-cardinality features before modeling."
+                    ),
+                    "business_insights": findings_text,
+                    "executive_summary": structured_resp.summary,
+                }
+                confidence = structured_resp.confidence
+            else:
                 rows = profile.get("rows") or (profile.get("shape") or {}).get("rows")
                 cols = profile.get("cols") or (profile.get("shape") or {}).get("cols")
                 known_task = eda.get("task_type") or (
@@ -165,10 +213,26 @@ class InsightAgent:
                 }
                 confidence = 0.7 if fallback_reason else 0.8
 
+            payload["structured_output"] = structured_resp.model_dump()
+            payload["output_validation_errors"] = validation_errors
+            if raw_llm_output is not None:
+                payload["raw_structured_text"] = raw_llm_output
+
+            ver_int = 0
+            if isinstance(dataset_version, int) and not isinstance(
+                dataset_version, bool
+            ):
+                ver_int = dataset_version
+            elif (
+                isinstance(dataset_version, str)
+                and dataset_version.lstrip("vV").isdigit()
+            ):
+                ver_int = int(dataset_version.lstrip("vV"))
+
             evidence = [
                 {
                     "dataset_id": dataset_id,
-                    "dataset_version": int(dataset_version),
+                    "dataset_version": ver_int,
                     **({"session_id": session_id} if session_id else {}),
                     "source": (
                         "llm"
@@ -179,12 +243,17 @@ class InsightAgent:
                             else "grounded_synthesis"
                         )
                     ),
+                    "parse_mode": structured_resp.parse_mode,
                     **(
                         {"llm_fallback_reason": fallback_reason}
                         if fallback_reason
                         else {}
                     ),
-                    "metric_keys": ["findings", "executive_summary"],
+                    "metric_keys": [
+                        "findings",
+                        "executive_summary",
+                        "structured_output",
+                    ],
                 }
             ]
             return build_agent_envelope(
@@ -204,7 +273,10 @@ class InsightAgent:
                 status="failed",
                 result={},
                 evidence=[
-                    {"dataset_id": dataset_id, "dataset_version": int(dataset_version)}
+                    {
+                        "dataset_id": dataset_id,
+                        "dataset_version": int(dataset_version or 0),
+                    }
                 ],
                 errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
                 confidence=0.0,

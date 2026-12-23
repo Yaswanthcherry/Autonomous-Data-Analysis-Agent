@@ -33,6 +33,10 @@ from app.orchestration.checkpointing import build_thread_config, get_checkpointe
 from app.orchestration.conflict_resolver import resolve_conflicts
 from app.orchestration.contracts import CoordinationLedger, build_agent_envelope
 from app.orchestration.retry_policy import execute_with_bounded_retry
+from app.orchestration.structured_output import (
+    build_deterministic_analytics_fallback,
+    parse_and_validate_analytics_output,
+)
 from app.orchestration.transformations import load_dataframe
 from services.anomaly_detector import AnomalyDetector
 from services.data_profiler import DataProfiler
@@ -74,6 +78,8 @@ class ParallelAnalysisState(TypedDict, total=False):
     conflicts_detected: list[dict[str, Any]]
     coordination_status: str  # "complete" | "degraded_partial" | "conflict_flagged"
     final_report: Optional[dict[str, Any]]
+    structured_output: Optional[dict[str, Any]]
+    output_validation_errors: list[dict[str, Any]]
     route: str
     status: str  # "completed" | "partial" | "failed"
     answer: str
@@ -610,6 +616,50 @@ def build_parallel_analysis_subgraph(
             err_desc = "; ".join(f"{e.get('node')}: {e.get('message')}" for e in errors)
             summary_lines.append(f"- **Diagnostics / Partial Errors:** {err_desc}")
 
+        ins_raw = (insights or {}).get("raw_structured_text")
+        ins_val_errors = list((insights or {}).get("output_validation_errors") or [])
+        safe_ds_id = dataset_id or session_id or "dataset"
+        if ins_raw is not None:
+            structured_resp, parse_errors = parse_and_validate_analytics_output(
+                ins_raw,
+                dataset_id=safe_ds_id,
+                dataset_version=dataset_version,
+                profile_result=profile,
+                eda_result=eda,
+                anomaly_result=anomalies,
+                conflicts=resolution.conflicts_detected,
+                coordination_status=resolution.coordination_status,
+                unavailable_analyses=unavailable_analyses,
+                requires_human_approval=False,
+            )
+            output_validation_errors = ins_val_errors + parse_errors
+        else:
+            has_any_core = any(x is not None for x in (profile, eda, anomalies))
+            fb_mode = (
+                "short_circuit_degraded"
+                if (
+                    resolution.coordination_status == "degraded_partial"
+                    and not has_any_core
+                )
+                else "deterministic_fallback"
+            )
+            structured_resp = build_deterministic_analytics_fallback(
+                dataset_id=safe_ds_id,
+                dataset_version=dataset_version,
+                profile_result=profile,
+                eda_result=eda,
+                anomaly_result=anomalies,
+                conflicts=resolution.conflicts_detected,
+                coordination_status=resolution.coordination_status,
+                unavailable_analyses=unavailable_analyses,
+                requires_human_approval=False,
+                parse_mode=fb_mode,
+            )
+            output_validation_errors = ins_val_errors
+
+        structured_dict = to_python_native(structured_resp.model_dump())
+        output_val_native = to_python_native(output_validation_errors)
+
         final_report = to_python_native(
             {
                 "coordination_status": resolution.coordination_status,
@@ -623,6 +673,8 @@ def build_parallel_analysis_subgraph(
                 "conflicts_detected": resolution.conflicts_detected,
                 "contract_violations": all_violations,
                 "review_warnings": resolution.review_warnings,
+                "structured_output": structured_dict,
+                "output_validation_errors": output_val_native,
                 "summary": "\n".join(summary_lines),
             }
         )
@@ -637,6 +689,8 @@ def build_parallel_analysis_subgraph(
                 "anomalies": anomalies,
                 "insights": insights,
                 "final_report": final_report,
+                "structured_output": structured_dict,
+                "output_validation_errors": output_val_native,
                 "conflicts_detected": resolution.conflicts_detected,
                 "contract_violations": all_violations,
                 "adjusted_confidences": resolution.adjusted_confidences,
@@ -663,6 +717,8 @@ def build_parallel_analysis_subgraph(
             "contract_violations": Overwrite(to_python_native(all_violations)),
             "agent_messages": Overwrite(ledger.serialized_messages()),
             "final_report": final_report,
+            "structured_output": structured_dict,
+            "output_validation_errors": output_val_native,
             "answer": "\n".join(summary_lines),
             "data": aggregated,
             "error": errors[0]["message"] if (status == "failed" and errors) else None,
@@ -743,6 +799,8 @@ def run_parallel_analysis_subgraph(
         "answer": result.get("answer", ""),
         "data": result.get("data"),
         "final_report": result.get("final_report"),
+        "structured_output": result.get("structured_output"),
+        "output_validation_errors": result.get("output_validation_errors", []),
         "agent_messages": result.get("agent_messages", []),
         "conflicts_detected": result.get("conflicts_detected", []),
         "contract_violations": result.get("contract_violations", []),

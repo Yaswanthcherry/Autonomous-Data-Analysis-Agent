@@ -51,6 +51,8 @@ class AgentTurnResponse(BaseModel):
     charts: list[dict[str, Any]] = Field(default_factory=list)
     data: Optional[dict[str, Any]] = None
     final_report: Optional[dict[str, Any]] = None
+    structured_output: Optional[dict[str, Any]] = None
+    output_validation_errors: list[dict[str, Any]] = Field(default_factory=list)
     agent_messages: list[dict[str, Any]] = Field(default_factory=list)
     conflicts_detected: list[dict[str, Any]] = Field(default_factory=list)
     contract_violations: list[dict[str, Any]] = Field(default_factory=list)
@@ -127,6 +129,8 @@ async def agent_query(
         charts=result.get("charts") or [],
         data=result.get("data"),
         final_report=result.get("final_report"),
+        structured_output=result.get("structured_output"),
+        output_validation_errors=result.get("output_validation_errors") or [],
         agent_messages=result.get("agent_messages") or [],
         conflicts_detected=result.get("conflicts_detected") or [],
         contract_violations=result.get("contract_violations") or [],
@@ -168,6 +172,8 @@ async def agent_resume(
         charts=result.get("charts") or [],
         data=result.get("data"),
         final_report=result.get("final_report"),
+        structured_output=result.get("structured_output"),
+        output_validation_errors=result.get("output_validation_errors") or [],
         agent_messages=result.get("agent_messages") or [],
         conflicts_detected=result.get("conflicts_detected") or [],
         contract_violations=result.get("contract_violations") or [],

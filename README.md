@@ -306,6 +306,62 @@ tsc --noEmit
 3. Scale Celery workers for concurrent jobs
 4. Use GPU acceleration for ML training (optional)
 
+## 🛡️ Day 16 — Structured Outputs & Reliable LLM Responses
+
+Strict Pydantic v2 output validation, bounded repair retries, and grounded deterministic fallbacks across analytical synthesis and API responses:
+
+### Strict Schema (`backend/app/schemas/analytics_output.py`)
+- **`GroundedMetric`** (`extra="forbid"`): `metric_name`, finite `value: float | int | str`, `source_agent` (`profiler | eda | anomaly | cleaner`), optional `column`.
+- **`StructuredAnalyticsResponse`** (`extra="forbid"`): `dataset_id`, normalized `dataset_version` (`0` ↔ `"v0"`), `coordination_status` (`complete | degraded_partial | conflict_flagged`), `summary`, `grounded_metrics`, `key_findings`, `risk_warnings`, `unavailable_analyses`, `conflicts`, `confidence` (`[0.0, 1.0]`), `requires_human_approval`, `parse_mode` (`llm_structured | repaired_json | deterministic_fallback | short_circuit_degraded`), and `repair_attempts` (`0..2`).
+- Rejects raw `pandas.DataFrame` / `Series` objects, unknown extra keys, and out-of-bounds confidence scores.
+
+### Parsing, Repair & Fallback Flow (`backend/app/orchestration/structured_output.py`)
+1. **Extract & Scope Check**: Parses clean JSON, Markdown code fences, or balanced JSON embedded in mixed prose; verifies active-turn `dataset_id` and normalized `dataset_version` match (preventing cross-dataset or stale version leakage).
+2. **Bounded Repair Retries (`max_retries <= 2`)**: On JSON parse errors, scoping mismatches, or Pydantic validation failures, passes the exact error list back to `llm_repair_fn` up to 2 times (`parse_mode="repaired_json"`).
+3. **Deterministic Grounded Fallback**: When retries are exhausted or the LLM is offline, synthesizes metrics directly from verified `profile_result`, `eda_result`, `anomaly_result`, and `conflicts` (`parse_mode="deterministic_fallback"`, or `"short_circuit_degraded"` when zero core branches completed) while preserving `unavailable_analyses` and Day 12 `requires_human_approval` HITL gates.
+
+### Day 16 Benchmark (`python benchmark_day16_analytics.py`)
+| Scenario | Outcome | Key Observed Fields |
+| :--- | :--- | :--- |
+| 1. Clean fenced JSON + version normalization | Passed | `parse_mode="llm_structured"`, `dataset_version="v0"`, `confidence=0.9` |
+| 2. Malformed JSON bounded repair retry | Passed | `parse_mode="repaired_json"`, `repair_attempts=1`, `validation_errors=1` |
+| 3. Exhausted retries / offline fallback | Passed | `parse_mode="deterministic_fallback"`, `repair_attempts=2`, `grounded_metrics=9` |
+| 4. Partial-failure subgraph (`eda` failed) | Passed | `coordination_status="degraded_partial"`, `unavailable=["eda"]`, `confidence=0.65` |
+| 5. DataFrame / cross-dataset rejection & HITL | Passed | `df_leak_rejected=true`, `cross_dataset_rejected=true`, `hitl_resumed_version=1` |
+
+## 🧠 Day 17 — SFT Dataset & LoRA Readiness (Track B)
+
+Synthetic instruction-tuning corpus, disjoint evaluation benchmark vs. Day 16 structured outputs, and GPU-optional LoRA/QLoRA fine-tuning pipeline:
+
+### Computed-Math-Only Boundary & Dataset Schema
+- **Strict Grounding Rule**: Every statistic, correlation, anomaly count, and classifier metric in `output` comes strictly from the supplied Pandas/ML/EDA tool payloads in `input` — the SFT dataset never teaches the LLM to compute arithmetic or invent correlations.
+- **Disjoint Splits**:
+  - **Train (`backend/data/analysis_sft.jsonl`)**: `28` examples (`split="train"`, 4 per category) across `dataset_summary`, `correlation_non_causal`, `classification_metrics`, `anomaly_explanation`, `degraded_partial`, `conflict_flagged`, and `risky_hitl_gate`.
+  - **Held-Out Eval (`backend/data/analysis_sft_eval.jsonl`)**: `8` strictly disjoint examples (`split="eval"`, zero ID, `dataset_id`, or normalized question overlap).
+- **Row Format**: `{id, split, category, instruction, input, output}` where `output` strictly validates against `StructuredAnalyticsResponse` (`extra="forbid"`), includes explicit non-causal caveats on correlations, surfaces `unavailable_analyses`/`conflicts`, and enforces `requires_human_approval=true` on destructive/HITL gates.
+
+### Comparison Benchmark on Held-Out Eval (`python benchmark_day17_analytics_sft.py`)
+| Evaluation Arm | Schema Validity | Numerical Fidelity | Non-Causal Discipline | Limitation & HITL |
+| :--- | :---: | :---: | :---: | :---: |
+| Base model + plain prompting | 62.5% | 62.5% | 87.5% | 12.5% |
+| Base model + Day 16 structured outputs | 100.0% | 100.0% | 87.5% | 100.0% |
+| Gold SFT reference ceiling | 100.0% | 100.0% | 100.0% | 100.0% |
+
+Full benchmark report written to `scratch/benchmark_day17_analytics_results.json`.
+
+### LoRA / QLoRA Training (`backend/scripts/train_analytics_lora.py`)
+- **CPU Dry-Run Verification** (no GPU packages needed):
+  ```bash
+  cd backend
+  python scripts/train_analytics_lora.py --dry-run --use-qlora
+  ```
+- **Colab / GPU Training** (`LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05)` + 4-bit NF4 QLoRA via `SFTTrainer`, saving adapters to `backend/artifacts/analytics_lora_adapter/`):
+  ```bash
+  pip install torch transformers datasets peft trl accelerate bitsandbytes
+  cd backend
+  python scripts/train_analytics_lora.py --use-qlora --epochs 3 --batch-size 2
+  ```
+
 ## 🌍 Deployment
 
 ### Development

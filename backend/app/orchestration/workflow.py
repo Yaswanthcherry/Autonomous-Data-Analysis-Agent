@@ -102,6 +102,8 @@ class AnalysisAgentState(TypedDict, total=False):
     conflicts_detected: list[dict[str, Any]]
     coordination_status: str  # "complete" | "degraded_partial" | "conflict_flagged"
     final_report: Optional[dict[str, Any]]
+    structured_output: Optional[dict[str, Any]]
+    output_validation_errors: list[dict[str, Any]]
 
     # Final response fields
     answer: str
@@ -322,6 +324,8 @@ class AnalysisWorkflowRunner:
             "conflicts_detected": [],
             "coordination_status": "complete",
             "final_report": None,
+            "structured_output": None,
+            "output_validation_errors": [],
             "charts": [],
             "from_cache": False,
             "error": None,
@@ -1334,6 +1338,8 @@ def _format_graph_output(
             "completed_branches": raw.get("completed_branches") or [],
             "node_errors": raw.get("node_errors") or [],
             "retry_events": raw.get("retry_events") or [],
+            "structured_output": None,
+            "output_validation_errors": [],
             "error": raw.get("error"),
             "from_cache": False,
         }
@@ -1357,6 +1363,8 @@ def _format_graph_output(
         "conflicts_detected": raw.get("conflicts_detected") or [],
         "coordination_status": raw.get("coordination_status", "complete"),
         "final_report": raw.get("final_report"),
+        "structured_output": raw.get("structured_output"),
+        "output_validation_errors": raw.get("output_validation_errors") or [],
         "error": raw.get("error"),
         "from_cache": raw.get("from_cache", False),
     }

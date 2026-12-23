@@ -10,6 +10,13 @@ from enum import Enum
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
+from app.schemas.analytics_output import (  # noqa: F401
+    GroundedMetric,
+    ParseMode,
+    StructuredAnalyticsResponse,
+    normalize_dataset_version,
+)
+
 # ── Query routing ──────────────────────────────────────────────────────────────
 
 
