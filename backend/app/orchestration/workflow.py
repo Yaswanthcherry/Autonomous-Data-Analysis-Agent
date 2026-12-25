@@ -40,6 +40,7 @@ from app.memory.analysis_memory import (
     sanitize_schema_metadata,
     to_python_native,
 )
+from app.observability.tracer import AnalyticsRequestTracer, analytics_tracer
 from app.orchestration.checkpointing import (
     build_thread_config,
     extract_thread_scope,
@@ -66,6 +67,9 @@ class AnalysisAgentState(TypedDict, total=False):
     session_id: str
     thread_id: str
     user_id: Optional[str]
+    request_id: str
+    trace_id: str
+    parent_span_id: Optional[str]
     dataset_id: str
     job_id: Optional[str]
     question: str
@@ -175,10 +179,14 @@ class AnalysisWorkflowRunner:
         memory: Optional[AnalysisMemory] = None,
         checkpointer=None,
         toolkit: Optional[ParallelAnalysisToolkit] = None,
+        tracer: Optional[AnalyticsRequestTracer] = None,
     ) -> None:
         self.memory = memory or analysis_memory
         self._custom_checkpointer = checkpointer
-        self._toolkit = toolkit or ParallelAnalysisToolkit()
+        self.tracer = (
+            tracer or (toolkit.tracer if toolkit else None) or analytics_tracer
+        )
+        self._toolkit = toolkit or ParallelAnalysisToolkit(tracer=self.tracer)
         self._graph = None
         self._compiled_checkpointer_id: Optional[int] = None
 
@@ -197,6 +205,7 @@ class AnalysisWorkflowRunner:
         parallel_subgraph = build_parallel_analysis_subgraph(
             toolkit=self._toolkit,
             checkpointer=None,  # inherit parent checkpointer
+            tracer=self.tracer,
         )
 
         builder = StateGraph(AnalysisAgentState)
@@ -434,8 +443,23 @@ class AnalysisWorkflowRunner:
             "dataset_id": state.get("dataset_id"),
             "proposed_action": state.get("proposed_action"),
         }
-        raw_decision = interrupt(payload)
-        decision = _normalize_decision(raw_decision)
+        with self.tracer.span(
+            "hitl_gate",
+            request_id=state.get("request_id") or state["thread_id"],
+            trace_id=state.get("trace_id") or state["thread_id"],
+            parent_span_id=state.get("parent_span_id"),
+            session_id=state["session_id"],
+            dataset_id=state.get("dataset_id"),
+            dataset_version=state.get("dataset_version", 0),
+            model="deterministic_tool",
+        ) as sp:
+            raw_decision = interrupt(payload)
+            decision = _normalize_decision(raw_decision)
+            sp.tool_status = "ok" if decision == "approved" else "rejected"
+            sp.metadata = {
+                "action_type": (state.get("proposed_action") or {}).get("action_type"),
+                "decision": decision,
+            }
         act_type = state.get("proposed_action", {}).get("action_type")
         logger.info(
             f"[hitl] thread={state['thread_id']} action={act_type} "
@@ -1259,25 +1283,58 @@ def run_workflow_turn(
     active_runner = runner or workflow_runner
     config = build_thread_config(session_id=session_id, user_id=user_id)
     thread_id = config["configurable"]["thread_id"]
+    tctx = active_runner.tracer.new_trace_context()
 
-    initial_state: AnalysisAgentState = {
-        "session_id": session_id,
-        "thread_id": thread_id,
-        "user_id": user_id,
-        "dataset_id": dataset_id,
-        "job_id": job_id,
-        "question": question,
-        "max_retries": max_retries,
-        "active_file_path": file_path,
-        "original_file_path": file_path,
-        "file_type": file_type,
-        "schema_metadata": sanitize_schema_metadata(schema_metadata),
-        "analysis_context": analysis_context or {},
-    }
+    with active_runner.tracer.span(
+        "request",
+        request_id=tctx["request_id"],
+        trace_id=tctx["trace_id"],
+        session_id=session_id,
+        dataset_id=dataset_id or None,
+        model="offline_deterministic",
+    ) as root_sp:
+        initial_state: AnalysisAgentState = {
+            "session_id": session_id,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "request_id": tctx["request_id"],
+            "trace_id": tctx["trace_id"],
+            "parent_span_id": root_sp.span_id,
+            "dataset_id": dataset_id,
+            "job_id": job_id,
+            "question": question,
+            "max_retries": max_retries,
+            "active_file_path": file_path,
+            "original_file_path": file_path,
+            "file_type": file_type,
+            "schema_metadata": sanitize_schema_metadata(schema_metadata),
+            "analysis_context": analysis_context or {},
+        }
 
-    graph = active_runner.get_graph()
-    result = graph.invoke(initial_state, config=config)
-    return _format_graph_output(result, thread_id=thread_id, session_id=session_id)
+        graph = active_runner.get_graph()
+        result = graph.invoke(initial_state, config=config)
+        formatted = _format_graph_output(
+            result, thread_id=thread_id, session_id=session_id
+        )
+        root_sp.dataset_version = formatted.get("dataset_version", 0)
+        st = formatted.get("status", "completed")
+        root_sp.tool_status = (
+            st
+            if st
+            in (
+                "partial",
+                "failed",
+                "pending_approval",
+                "rejected",
+                "abstained",
+            )
+            else "ok"
+        )
+        so = formatted.get("structured_output")
+        if isinstance(so, dict):
+            root_sp.parse_mode = so.get("parse_mode")
+        formatted["request_id"] = tctx["request_id"]
+        return formatted
 
 
 def resume_workflow_turn(
@@ -1302,8 +1359,27 @@ def resume_workflow_turn(
         raise ValueError(f"No pending interrupt found for thread_id='{thread_id}'")
 
     normalized = _normalize_decision(decision)
-    result = graph.invoke(Command(resume=normalized), config=config)
-    return _format_graph_output(result, thread_id=thread_id, session_id=session_id)
+    tctx = active_runner.tracer.new_trace_context()
+    with active_runner.tracer.span(
+        "request",
+        request_id=tctx["request_id"],
+        trace_id=tctx["trace_id"],
+        session_id=session_id,
+        model="offline_deterministic",
+    ) as root_sp:
+        result = graph.invoke(Command(resume=normalized), config=config)
+        formatted = _format_graph_output(
+            result, thread_id=thread_id, session_id=session_id
+        )
+        root_sp.dataset_version = formatted.get("dataset_version", 0)
+        st = formatted.get("status", "completed")
+        root_sp.tool_status = (
+            st
+            if st in ("partial", "failed", "pending_approval", "rejected", "abstained")
+            else "ok"
+        )
+        formatted["request_id"] = tctx["request_id"]
+        return formatted
 
 
 def _format_graph_output(

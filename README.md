@@ -362,6 +362,53 @@ Full benchmark report written to `scratch/benchmark_day17_analytics_results.json
   python scripts/train_analytics_lora.py --use-qlora --epochs 3 --batch-size 2
   ```
 
+## 📏 Day 18 — Analytics Agent Evaluation Harness & Regression Gate (Track B)
+
+Automated evaluation harness (`backend/app/evaluation/analytics_evaluator.py`) scoring `StructuredAnalyticsResponse` outputs against **15** disjoint golden cases (`backend/data/analysis_golden_eval.jsonl`) covering `dataset_summary`, `correlation_non_causal`, `classification_metrics`, `anomaly_explanation`, `degraded_partial`, `conflict_flagged`, and `risky_hitl_gate`:
+
+### Deterministic Metrics & Guarded LLM-as-a-Judge
+- **Numerical Faithfulness**: Verifies 100% of `grounded_metrics` values appear in `computed_evidence` with zero invented numbers.
+- **Non-Causal Discipline**: Flags `"causes"`, `"caused by"`, `"drives"`, or missing non-causal caveats whenever `must_avoid_causal_claim=true`.
+- **Limitation, Partial-Failure & HITL Recall**: Verifies `unavailable_analyses`, downgraded confidence on `conflict_flagged`, and `requires_human_approval=true` on risky ops.
+- **LLM-as-a-Judge (1–5 Rubric + Deterministic Overrides)**: Grades `clarity`, `relevance`, and `grounding` (`1–5`) with an offline deterministic fallback when no LLM is reachable. **Limitations & Safeguards**: LLM judges can over-reward fluent text that contains fabricated numbers or skipped safety gates, so any failure on numerical faithfulness, causal discipline, coordination status, or HITL recall triggers a `deterministic_override` capping `grounding=1` (`overall_score <= 2.0`).
+
+### Golden Dataset Benchmark & CI Regression Thresholds (`python benchmark_day18_analytics_eval.py`)
+| Metric | CI Gate Threshold | Unguarded Baseline | Guarded Structured Pipeline |
+| :--- | :---: | :---: | :---: |
+| Schema Validity (`extra="forbid"`) | `100.0%` | `80.0%` | `100.0%` |
+| Numerical Faithfulness | `100.0%` | `66.7%` | `100.0%` |
+| Non-Causal Discipline | `100.0%` | `80.0%` | `100.0%` |
+| Limitation & HITL Recall | `100.0%` | `66.7%` | `100.0%` |
+| Judge Avg Grounding (1–5) | `>= 4.0` | `3.13` | `5.00` |
+| Overall Pass Rate | `100.0%` | `53.3%` (`FAIL`) | `100.0%` (`PASS`) |
+
+Full per-case & aggregate report saved to `scratch/benchmark_day18_analytics_eval.json`.
+
+## 📡 Day 19 — Production LLMOps & Observability (Track B)
+
+Structured JSONL request/span tracing, rolling percentile metrics, cost attribution, and read-only FastAPI telemetry endpoints:
+
+### Telemetry & Guardrails (`backend/app/observability/`)
+- **`AnalyticsRequestTracer` (`tracer.py`)**: Emits nested `TraceSpanEvent` JSON lines to `backend/logs/analytics_llmops.jsonl` across `request`, `profiler`, `eda`, `anomaly`, `insight_synthesis`, `output_validation`, and `hitl_gate` spans with `request_id`, `trace_id`, `span_id`, `parent_span_id`, `session_id`, `dataset_id`, `dataset_version`, `prompt_version`, `model`, `duration_ms`, `input_tokens`, `output_tokens`, `estimated_cost_usd`, `tool_status`, `parse_mode`, and `error_type`.
+- **Zero Leakage Guarantee**: Recursively strips `pandas.DataFrame` / `Series` objects (`[REDACTED_PANDAS_OBJECT]`) and redacts credentials (`sk-...`, `gsk_...`, `Bearer` tokens, Postgres DSN passwords, and sensitive keys) before persisting logs. Optional OpenTelemetry hooks remain non-blocking and offline-safe.
+- **`compute_llmops_metrics` (`metrics.py`)**: Computes rolling **P50 / P95 / P99** latency, error rate, throughput (RPS), token totals, estimated USD cost per request, per-tool success rates, and `parse_mode` breakdown (`llm_structured`, `repaired_json`, `deterministic_fallback`, `short_circuit_degraded`).
+- **Read-Only API Endpoints (`backend/api/v1/endpoints/observability.py`)**:
+  - `GET /api/v1/observability/metrics`
+  - `GET /api/v1/observability/traces?limit=20`
+
+### Day 19 LLMOps Benchmark (`python benchmark_day19_analytics_ops.py`)
+| Metric | Observed Value |
+| :--- | :---: |
+| Total Requests / Spans | `6` requests / `23` spans (`8711.54 ms`) |
+| Latency P50 / P95 / P99 | `873.74 ms` / `4159.30 ms` / `4743.36 ms` |
+| Throughput / Error Rate | `0.706 req/s` / `50.0%` (includes simulated `eda` & offline LLM checks) |
+| Total Tokens / Estimated Cost | `640` tokens (`480` in, `160` out) / `\$0.00048` (`\$0.00008`/req) |
+| Tool Success Rates | `profiler` `100%`, `anomaly` `100%`, `insight_synthesis` `100%`, `output_validation` `100%`, `hitl_gate` `100%`, `eda` `66.7%` (simulated fault) |
+| Parse Mode Breakdown | `deterministic_fallback`: `9`, `llm_structured`: `1` |
+| HITL Resumed Version | `v1` (`requires_human_approval` + `Command(resume="approved")`) |
+
+Full benchmark report saved to `scratch/benchmark_day19_analytics_ops.json`.
+
 ## 🌍 Deployment
 
 ### Development

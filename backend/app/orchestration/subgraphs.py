@@ -29,6 +29,11 @@ from loguru import logger
 from agents.insight_agent import InsightAgent
 from agents.schemas import InsightInput
 from app.memory.analysis_memory import sanitize_schema_metadata, to_python_native
+from app.observability.tracer import (
+    AnalyticsRequestTracer,
+    analytics_tracer,
+    estimate_tokens,
+)
 from app.orchestration.checkpointing import build_thread_config, get_checkpointer
 from app.orchestration.conflict_resolver import resolve_conflicts
 from app.orchestration.contracts import CoordinationLedger, build_agent_envelope
@@ -49,6 +54,9 @@ class ParallelAnalysisState(TypedDict, total=False):
     session_id: str
     thread_id: str
     user_id: Optional[str]
+    request_id: str
+    trace_id: str
+    parent_span_id: Optional[str]
     dataset_id: str
     dataset_version: int
     correlation_id: str
@@ -99,16 +107,19 @@ class ParallelAnalysisToolkit:
         eda_service: Optional[EDAService] = None,
         anomaly_detector: Optional[AnomalyDetector] = None,
         insight_agent: Optional[InsightAgent] = None,
+        tracer: Optional[AnalyticsRequestTracer] = None,
     ) -> None:
         self.profiler = profiler or DataProfiler()
         self.eda_service = eda_service or EDAService()
         self.anomaly_detector = anomaly_detector or AnomalyDetector()
         self.insight_agent = insight_agent or InsightAgent()
+        self.tracer = tracer
 
 
 def build_parallel_analysis_subgraph(
     toolkit: Optional[ParallelAnalysisToolkit] = None,
     checkpointer=None,
+    tracer: Optional[AnalyticsRequestTracer] = None,
 ):
     """
     Build and compile the reusable fan-out / fan-in parallel analysis subgraph.
@@ -118,10 +129,13 @@ def build_parallel_analysis_subgraph(
     Pass `checkpointer=get_checkpointer()` to invoke the subgraph standalone.
     """
     tools = toolkit or ParallelAnalysisToolkit()
+    active_tracer = tracer or tools.tracer or analytics_tracer
 
     def prepare_parallel_inputs(state: ParallelAnalysisState) -> dict[str, Any]:
         file_path = state.get("active_file_path") or ""
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
+        req_id = state.get("request_id") or corr_id
+        tr_id = state.get("trace_id") or corr_id
         if not file_path or not os.path.exists(file_path):
             err = {
                 "node": "prepare_parallel_inputs",
@@ -133,6 +147,8 @@ def build_parallel_analysis_subgraph(
             return {
                 "input_valid": False,
                 "correlation_id": corr_id,
+                "request_id": req_id,
+                "trace_id": tr_id,
                 "profile_result": None,
                 "eda_result": None,
                 "anomaly_result": None,
@@ -149,6 +165,8 @@ def build_parallel_analysis_subgraph(
         return {
             "input_valid": True,
             "correlation_id": corr_id,
+            "request_id": req_id,
+            "trace_id": tr_id,
             "profile_result": None,
             "eda_result": None,
             "anomaly_result": None,
@@ -173,6 +191,9 @@ def build_parallel_analysis_subgraph(
         dataset_version = int(state.get("dataset_version", 0))
         session_id = state.get("session_id")
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
+        req_id = state.get("request_id") or corr_id
+        tr_id = state.get("trace_id") or corr_id
+        parent_id = state.get("parent_span_id")
 
         def _op():
             df = load_dataframe(
@@ -180,16 +201,30 @@ def build_parallel_analysis_subgraph(
             )
             return tools.profiler.profile(df)
 
-        result, retries, err = execute_with_bounded_retry(
-            "profiling",
-            _op,
-            max_retries=max_retries,
-        )
-        sanitized = (
-            sanitize_schema_metadata(to_python_native(result))
-            if result is not None
-            else None
-        )
+        with active_tracer.span(
+            "profiler",
+            request_id=req_id,
+            trace_id=tr_id,
+            parent_span_id=parent_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            model="deterministic_tool",
+        ) as sp:
+            result, retries, err = execute_with_bounded_retry(
+                "profiling",
+                _op,
+                max_retries=max_retries,
+            )
+            sanitized = (
+                sanitize_schema_metadata(to_python_native(result))
+                if result is not None
+                else None
+            )
+            if sanitized is None:
+                sp.tool_status = "failed"
+                sp.error_type = (err or {}).get("error_type", "ProfilerError")
+            sp.metadata = {"attempts": len(retries)}
         if sanitized is not None:
             shape = sanitized.get("shape") or {}
             total_nulls = sum(
@@ -257,6 +292,9 @@ def build_parallel_analysis_subgraph(
         dataset_version = int(state.get("dataset_version", 0))
         session_id = state.get("session_id")
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
+        req_id = state.get("request_id") or corr_id
+        tr_id = state.get("trace_id") or corr_id
+        parent_id = state.get("parent_span_id")
 
         def _op():
             df = load_dataframe(
@@ -264,12 +302,26 @@ def build_parallel_analysis_subgraph(
             )
             return tools.eda_service.analyze(df)
 
-        result, retries, err = execute_with_bounded_retry(
+        with active_tracer.span(
             "eda",
-            _op,
-            max_retries=max_retries,
-        )
-        native_eda = to_python_native(result) if result is not None else None
+            request_id=req_id,
+            trace_id=tr_id,
+            parent_span_id=parent_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            model="deterministic_tool",
+        ) as sp:
+            result, retries, err = execute_with_bounded_retry(
+                "eda",
+                _op,
+                max_retries=max_retries,
+            )
+            native_eda = to_python_native(result) if result is not None else None
+            if native_eda is None:
+                sp.tool_status = "failed"
+                sp.error_type = (err or {}).get("error_type", "EDAError")
+            sp.metadata = {"attempts": len(retries)}
         if native_eda is not None:
             envelope = build_agent_envelope(
                 agent_name="EDAAgent",
@@ -324,6 +376,9 @@ def build_parallel_analysis_subgraph(
         dataset_version = int(state.get("dataset_version", 0))
         session_id = state.get("session_id")
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
+        req_id = state.get("request_id") or corr_id
+        tr_id = state.get("trace_id") or corr_id
+        parent_id = state.get("parent_span_id")
         row_meta: dict[str, Any] = {}
 
         def _op():
@@ -343,12 +398,26 @@ def build_parallel_analysis_subgraph(
                 raise RuntimeError(iso_err)
             return res
 
-        result, retries, err = execute_with_bounded_retry(
-            "anomaly_detection",
-            _op,
-            max_retries=max_retries,
-        )
-        native_anom = to_python_native(result) if result is not None else None
+        with active_tracer.span(
+            "anomaly",
+            request_id=req_id,
+            trace_id=tr_id,
+            parent_span_id=parent_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            model="deterministic_tool",
+        ) as sp:
+            result, retries, err = execute_with_bounded_retry(
+                "anomaly_detection",
+                _op,
+                max_retries=max_retries,
+            )
+            native_anom = to_python_native(result) if result is not None else None
+            if native_anom is None:
+                sp.tool_status = "failed"
+                sp.error_type = (err or {}).get("error_type", "AnomalyError")
+            sp.metadata = {"attempts": len(retries)}
         if native_anom is not None:
             envelope = build_agent_envelope(
                 agent_name="AnomalyDetector",
@@ -406,6 +475,9 @@ def build_parallel_analysis_subgraph(
         dataset_version = int(state.get("dataset_version", 0))
         session_id = state.get("session_id")
         corr_id = state.get("correlation_id") or str(uuid.uuid4())
+        req_id = state.get("request_id") or corr_id
+        tr_id = state.get("trace_id") or corr_id
+        parent_id = state.get("parent_span_id")
         schema_meta = state.get("schema_metadata") or {}
 
         def _op():
@@ -457,11 +529,32 @@ def build_parallel_analysis_subgraph(
                 correlation_id=corr_id,
             )
 
-        envelope, retries, err = execute_with_bounded_retry(
-            "insights",
-            _op,
-            max_retries=max_retries,
-        )
+        with active_tracer.span(
+            "insight_synthesis",
+            request_id=req_id,
+            trace_id=tr_id,
+            parent_span_id=parent_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            model="offline_deterministic",
+        ) as sp:
+            envelope, retries, err = execute_with_bounded_retry(
+                "insights",
+                _op,
+                max_retries=max_retries,
+            )
+            if envelope is not None and envelope.evidence:
+                ev0 = envelope.evidence[0]
+                if isinstance(ev0, dict):
+                    sp.parse_mode = ev0.get("parse_mode")
+                    if ev0.get("source") == "llm":
+                        sp.model = "llm_configured"
+                        sp.input_tokens = estimate_tokens(schema_meta)
+                        sp.output_tokens = estimate_tokens(envelope.result)
+            if envelope is None or envelope.status == "failed":
+                sp.tool_status = "failed"
+                sp.error_type = (err or {}).get("error_type", "InsightError")
         if envelope is None:
             envelope = build_agent_envelope(
                 agent_name="InsightAgent",
@@ -660,6 +753,38 @@ def build_parallel_analysis_subgraph(
         structured_dict = to_python_native(structured_resp.model_dump())
         output_val_native = to_python_native(output_validation_errors)
 
+        active_tracer.emit_span(
+            {
+                "request_id": state.get("request_id") or corr_id or str(uuid.uuid4()),
+                "trace_id": state.get("trace_id") or corr_id or str(uuid.uuid4()),
+                "span_id": uuid.uuid4().hex[:16],
+                "parent_span_id": state.get("parent_span_id"),
+                "session_id": session_id,
+                "dataset_id": dataset_id,
+                "dataset_version": dataset_version,
+                "model": "deterministic_tool",
+                "span_name": "output_validation",
+                "duration_ms": 0.1,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "tool_status": (
+                    "partial"
+                    if status == "partial"
+                    else ("failed" if status == "failed" else "ok")
+                ),
+                "parse_mode": structured_resp.parse_mode,
+                "error_type": (
+                    "output_validation_error" if output_validation_errors else None
+                ),
+                "metadata": {
+                    "coordination_status": resolution.coordination_status,
+                    "conflicts_count": len(resolution.conflicts_detected),
+                    "unavailable_analyses": unavailable_analyses,
+                },
+            }
+        )
+
         final_report = to_python_native(
             {
                 "coordination_status": resolution.coordination_status,
@@ -765,36 +890,63 @@ def run_parallel_analysis_subgraph(
     max_retries: int = 2,
     toolkit: Optional[ParallelAnalysisToolkit] = None,
     checkpointer=None,
+    tracer: Optional[AnalyticsRequestTracer] = None,
 ) -> dict[str, Any]:
     """
     Convenience entrypoint to invoke the reusable parallel analysis subgraph
     directly with strict `thread_id` checkpointing.
     """
     cp = checkpointer if checkpointer is not None else get_checkpointer()
+    active_tracer = tracer or (toolkit.tracer if toolkit else None) or analytics_tracer
     config = build_thread_config(session_id=session_id, user_id=user_id)
     thread_id = config["configurable"]["thread_id"]
-    graph = build_parallel_analysis_subgraph(toolkit=toolkit, checkpointer=cp)
-
-    result = graph.invoke(
-        {
-            "session_id": session_id,
-            "thread_id": thread_id,
-            "user_id": user_id,
-            "dataset_id": dataset_id,
-            "dataset_version": dataset_version,
-            "correlation_id": str(uuid.uuid4()),
-            "active_file_path": file_path,
-            "file_type": file_type,
-            "question": question,
-            "max_retries": max_retries,
-        },
-        config=config,
+    graph = build_parallel_analysis_subgraph(
+        toolkit=toolkit, checkpointer=cp, tracer=active_tracer
     )
+    tctx = active_tracer.new_trace_context()
+
+    with active_tracer.span(
+        "request",
+        request_id=tctx["request_id"],
+        trace_id=tctx["trace_id"],
+        session_id=session_id,
+        dataset_id=dataset_id,
+        dataset_version=dataset_version,
+        model="offline_deterministic",
+    ) as root_sp:
+        result = graph.invoke(
+            {
+                "session_id": session_id,
+                "thread_id": thread_id,
+                "user_id": user_id,
+                "request_id": tctx["request_id"],
+                "trace_id": tctx["trace_id"],
+                "parent_span_id": root_sp.span_id,
+                "dataset_id": dataset_id,
+                "dataset_version": dataset_version,
+                "correlation_id": str(uuid.uuid4()),
+                "active_file_path": file_path,
+                "file_type": file_type,
+                "question": question,
+                "max_retries": max_retries,
+            },
+            config=config,
+        )
+        root_sp.tool_status = (
+            "partial"
+            if result.get("status") == "partial"
+            else ("failed" if result.get("status") == "failed" else "ok")
+        )
+        so = result.get("structured_output") or {}
+        if isinstance(so, dict):
+            root_sp.parse_mode = so.get("parse_mode")
+
     return {
         "status": result.get("status", "completed"),
         "coordination_status": result.get("coordination_status", "complete"),
         "thread_id": thread_id,
         "session_id": session_id,
+        "request_id": tctx["request_id"],
         "route": result.get("route", "DEEP_ANALYSIS"),
         "answer": result.get("answer", ""),
         "data": result.get("data"),

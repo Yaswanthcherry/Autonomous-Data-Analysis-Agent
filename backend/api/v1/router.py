@@ -9,6 +9,7 @@ from api.v1.endpoints import (
     events,
     query,
     agent,
+    observability,
 )
 
 api_router = APIRouter()
@@ -21,3 +22,6 @@ api_router.include_router(chat.router, prefix="/chat", tags=["chat"])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
 api_router.include_router(query.router, prefix="/query", tags=["query"])
 api_router.include_router(agent.router, prefix="/agent", tags=["agent"])
+api_router.include_router(
+    observability.router, prefix="/observability", tags=["observability"]
+)
