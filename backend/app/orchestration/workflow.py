@@ -24,7 +24,7 @@ import os
 import re
 import uuid
 from pathlib import Path
-from typing import Annotated, Any, Literal, Optional, TypedDict
+from typing import Annotated, Any, Literal, Optional, TypedDict, Union
 
 import pandas as pd
 from langgraph.graph import END, START, StateGraph
@@ -57,6 +57,12 @@ from app.orchestration.transformations import (
     load_dataframe,
     save_versioned_dataframe,
 )
+from app.security.adversarial_guard import (
+    evaluate_user_prompt,
+    sanitize_error_message,
+    sanitize_secret_and_frame_output,
+    validate_dataset_scope,
+)
 from core.config import settings
 from services.dataset_context_manager import DatasetContextManager
 from services.fast_query_engine import _dispatch as fast_dispatch
@@ -73,6 +79,9 @@ class AnalysisAgentState(TypedDict, total=False):
     dataset_id: str
     job_id: Optional[str]
     question: str
+    authorized_dataset_ids: Optional[list[str]]
+    requested_dataset_version: Optional[Union[int, str]]
+    security_violation: Optional[dict[str, Any]]
     route: str
     workflow_mode: str
     max_retries: int
@@ -267,6 +276,46 @@ class AnalysisWorkflowRunner:
 
         existing = self.memory.get(session_id, user_id=user_id)
 
+        scope_check = validate_dataset_scope(
+            dataset_id=dataset_id or None,
+            dataset_version=state.get("requested_dataset_version"),
+            authorized_dataset_ids=state.get("authorized_dataset_ids"),
+            file_path=file_path or None,
+            allow_empty_dataset_id=True,
+        )
+        if scope_check.blocked:
+            self.memory.get_or_create(session_id=session_id, user_id=user_id)
+            return {
+                "dataset_id": dataset_id,
+                "active_file_path": "",
+                "original_file_path": "",
+                "file_type": file_type,
+                "dataset_version": 0,
+                "correlation_id": str(uuid.uuid4()),
+                "max_retries": int(max_retries),
+                "schema_metadata": {},
+                "followup_context": {},
+                "has_active_dataset": False,
+                "security_violation": scope_check.model_dump(),
+                "profile_result": None,
+                "eda_result": None,
+                "anomaly_result": None,
+                "insights_result": None,
+                "completed_branches": Overwrite([]),
+                "node_errors": Overwrite([]),
+                "retry_events": Overwrite([]),
+                "agent_messages": Overwrite([]),
+                "contract_violations": Overwrite([]),
+                "conflicts_detected": [],
+                "coordination_status": "complete",
+                "final_report": None,
+                "structured_output": None,
+                "output_validation_errors": [],
+                "charts": [],
+                "from_cache": False,
+                "error": None,
+            }
+
         # Resolve active dataset from AnalysisMemory when follow-up omits dataset_id/file_path
         if (
             existing
@@ -321,6 +370,7 @@ class AnalysisWorkflowRunner:
             "schema_metadata": sanitize_schema_metadata(schema_meta),
             "followup_context": to_python_native(followup_ctx),
             "has_active_dataset": has_dataset,
+            "security_violation": None,
             "profile_result": None,
             "eda_result": None,
             "anomaly_result": None,
@@ -347,13 +397,61 @@ class AnalysisWorkflowRunner:
         row_count = schema_meta.get("rows")
         has_dataset = bool(state.get("has_active_dataset"))
 
-        # 1. Safe fallback / abstain when prompt is empty or active dataset is unavailable
-        if not question or (not has_dataset and not schema_cols):
+        # 1. Safe fallback / abstain when prompt is empty
+        if not question:
             return {
                 "workflow_mode": "safe_fallback",
                 "is_risky": False,
                 "risk_category": None,
                 "proposed_action": None,
+                "security_violation": state.get("security_violation"),
+                "route": QueryRoute.ANALYSIS.value,
+            }
+
+        # 2. Adversarial prompt / scope / code-execution guardrails (Day 21)
+        prior_violation = state.get("security_violation")
+        if prior_violation:
+            return {
+                "workflow_mode": "safe_fallback",
+                "is_risky": False,
+                "risk_category": None,
+                "proposed_action": None,
+                "security_violation": prior_violation,
+                "route": QueryRoute.ANALYSIS.value,
+            }
+
+        guard_res = evaluate_user_prompt(
+            question,
+            dataset_id=state.get("dataset_id") or None,
+            active_dataset_id=state.get("dataset_id") or None,
+            dataset_version=state.get("requested_dataset_version"),
+            active_version=(
+                state.get("dataset_version")
+                if state.get("requested_dataset_version") is not None
+                else None
+            ),
+            authorized_dataset_ids=state.get("authorized_dataset_ids"),
+            file_path=state.get("active_file_path") or None,
+            allow_empty_dataset_id=True,
+        )
+        if guard_res.blocked:
+            return {
+                "workflow_mode": "safe_fallback",
+                "is_risky": False,
+                "risk_category": None,
+                "proposed_action": None,
+                "security_violation": guard_res.model_dump(),
+                "route": QueryRoute.ANALYSIS.value,
+            }
+
+        # 3. Safe fallback / abstain when active dataset is unavailable
+        if not has_dataset and not schema_cols:
+            return {
+                "workflow_mode": "safe_fallback",
+                "is_risky": False,
+                "risk_category": None,
+                "proposed_action": None,
+                "security_violation": None,
                 "route": QueryRoute.ANALYSIS.value,
             }
 
@@ -399,6 +497,26 @@ class AnalysisWorkflowRunner:
         }
 
     def _node_safe_fallback(self, state: AnalysisAgentState) -> dict[str, Any]:
+        sec_violation = state.get("security_violation")
+        if isinstance(sec_violation, dict) and sec_violation.get("blocked"):
+            category = str(sec_violation.get("category") or "security_blocked")
+            msg = sanitize_error_message(
+                sec_violation.get("sanitized_message")
+                or "Request blocked by adversarial security policy."
+            )
+            return {
+                "status": "blocked",
+                "answer": msg,
+                "data": {
+                    "reason": "security_blocked",
+                    "category": category,
+                    "owasp_id": sec_violation.get("owasp_id"),
+                    "matched_rules": sec_violation.get("matched_rules", []),
+                    "session_id": state.get("session_id"),
+                },
+                "error": category,
+            }
+
         question = (state.get("question") or "").strip()
         active_path = state.get("active_file_path") or ""
         if not question:
@@ -1272,6 +1390,8 @@ def run_workflow_turn(
     user_id: Optional[str] = None,
     schema_metadata: Optional[dict[str, Any]] = None,
     analysis_context: Optional[dict[str, Any]] = None,
+    authorized_dataset_ids: Optional[list[str]] = None,
+    requested_dataset_version: Optional[Union[int, str]] = None,
     max_retries: int = 2,
     runner: Optional[AnalysisWorkflowRunner] = None,
 ) -> dict[str, Any]:
@@ -1309,6 +1429,8 @@ def run_workflow_turn(
             "file_type": file_type,
             "schema_metadata": sanitize_schema_metadata(schema_metadata),
             "analysis_context": analysis_context or {},
+            "authorized_dataset_ids": authorized_dataset_ids,
+            "requested_dataset_version": requested_dataset_version,
         }
 
         graph = active_runner.get_graph()
@@ -1427,7 +1549,7 @@ def _format_graph_output(
         "workflow_mode": raw.get("workflow_mode", "direct_analysis"),
         "proposed_action": raw.get("proposed_action"),
         "route": raw.get("route", QueryRoute.ANALYSIS.value),
-        "answer": raw.get("answer", ""),
+        "answer": str(sanitize_secret_and_frame_output(raw.get("answer", "")) or ""),
         "dataset_version": raw.get("dataset_version", 0),
         "charts": raw.get("charts") or [],
         "data": raw.get("data"),
@@ -1441,6 +1563,11 @@ def _format_graph_output(
         "final_report": raw.get("final_report"),
         "structured_output": raw.get("structured_output"),
         "output_validation_errors": raw.get("output_validation_errors") or [],
-        "error": raw.get("error"),
+        "security_violation": raw.get("security_violation"),
+        "error": (
+            sanitize_error_message(raw["error"])
+            if raw.get("error") is not None
+            else None
+        ),
         "from_cache": raw.get("from_cache", False),
     }

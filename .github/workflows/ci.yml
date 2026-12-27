@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  backend-test:
+  backend-ci:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -31,11 +31,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
-        run: pip install -r backend/requirements.txt aiosqlite
+      - name: Install dependencies and CI linters/scanners
+        run: pip install -r backend/requirements.txt aiosqlite flake8 black bandit pip-audit
         working-directory: .
 
-      - name: Run backend tests
+      - name: Lint and formatting checks
+        working-directory: backend
+        run: |
+          flake8 . --max-line-length=100
+          black . --check
+
+      - name: Run full backend test suite with coverage gate
         working-directory: backend
         env:
           DATABASE_URL: postgresql+asyncpg://test_user:test_pass@localhost:5432/test_db
@@ -45,16 +51,31 @@ jobs:
           OPENAI_API_KEY: sk-test-key
           SECRET_KEY: test-secret-key
           APP_ENV: test
+        run: pytest tests/ -v --cov=. --cov-report=xml --cov-fail-under=72
+
+      - name: Run automated Day 18 eval & Day 21 security gates
+        working-directory: backend
         run: |
-          pytest tests/ -v --cov=. --cov-report=xml
-          pytest tests/test_agents.py -v --cov=agents --cov-report=xml
+          python benchmark_day18_analytics_eval.py
+          python benchmark_day21_analytics_security.py
+
+      - name: Run Bandit SAST gate (Medium/High severity blocking)
+        working-directory: backend
+        run: bandit -r app core agents api services tasks -ll -q
+
+      - name: Run pip-audit dependency scan (advisory with documented waivers)
+        working-directory: backend
+        continue-on-error: true
+        # Documented non-blocking upstream waivers: dnspython 2.8.0, ecdsa 0.19.2,
+        # lightgbm 4.6.0, pillow 12.3.0, pyasn1 0.6.4, python-jose 3.5.0
+        run: pip-audit --desc
 
       - uses: codecov/codecov-action@v5
         with:
           files: backend/coverage.xml
           fail_ci_if_error: false
 
-  frontend-test:
+  frontend-ci:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -75,21 +96,44 @@ jobs:
 
       - name: Type check
         working-directory: frontend
-        run: npx tsc --noEmit
+        run: npm run type-check
 
       - name: Test
         working-directory: frontend
         run: npm test
 
-  docker-build:
+      - name: Production build verification
+        working-directory: frontend
+        run: npm run build
+
+  docker-and-security:
     runs-on: ubuntu-latest
-    needs: [backend-test, frontend-test]
-    if: github.ref == 'refs/heads/main'
+    needs: [backend-ci, frontend-ci]
     steps:
       - uses: actions/checkout@v6
 
-      - name: Build backend image
-        run: docker build -t ai-analyst-backend ./backend
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
-      - name: Build frontend image
-        run: docker build -t ai-analyst-frontend ./frontend
+      - name: Verify non-root & HEALTHCHECK Dockerfile hardening
+        run: |
+          grep -q "USER appuser" backend/Dockerfile
+          grep -q "HEALTHCHECK" backend/Dockerfile
+          grep -q "USER nextjs" frontend/Dockerfile
+          grep -q "HEALTHCHECK" frontend/Dockerfile
+
+      - name: Build backend Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./backend
+          push: false
+          load: true
+          tags: ai-analyst-backend:ci-${{ github.sha }}
+
+      - name: Build frontend Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./frontend
+          push: false
+          load: true
+          tags: ai-analyst-frontend:ci-${{ github.sha }}

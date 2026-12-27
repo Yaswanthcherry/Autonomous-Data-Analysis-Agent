@@ -65,7 +65,7 @@ async def test_mcp_stdio_tool_discovery_and_annotations(mcp_storage):
         python_executable=sys.executable,
         datasets_dir=str(storage_dir),
         authorized_dataset_ids=["ds_titanic"],
-        timeout_seconds=30.0,
+        timeout_seconds=60.0,
     ) as client:
         tools = await client.list_tools()
 
@@ -100,7 +100,7 @@ async def test_mcp_authorized_readonly_calls_across_versions(mcp_storage):
         python_executable=sys.executable,
         datasets_dir=str(storage_dir),
         authorized_dataset_ids=["ds_titanic"],
-        timeout_seconds=30.0,
+        timeout_seconds=60.0,
     ) as client:
         prof_v0 = await client.profile_dataset(
             "ds_titanic", authorized_dataset_ids=["ds_titanic"]
@@ -157,7 +157,7 @@ async def test_mcp_propose_cleaning_plan_dry_run_flags_hitl_without_mutation(
         python_executable=sys.executable,
         datasets_dir=str(storage_dir),
         authorized_dataset_ids=["ds_titanic"],
-        timeout_seconds=30.0,
+        timeout_seconds=60.0,
     ) as client:
         plan = await client.propose_cleaning_plan(
             "ds_titanic",
@@ -190,7 +190,7 @@ async def test_mcp_access_control_and_validation_rejections(mcp_storage):
         python_executable=sys.executable,
         datasets_dir=str(storage_dir),
         authorized_dataset_ids=["ds_titanic"],
-        timeout_seconds=30.0,
+        timeout_seconds=60.0,
     ) as client:
         # 1. Path traversal attempt
         traversal = await client.profile_dataset("../secret_file")

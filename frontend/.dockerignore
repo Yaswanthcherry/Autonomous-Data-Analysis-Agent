@@ -3,6 +3,8 @@ node_modules
 out
 dist
 build
+coverage
+*.tsbuildinfo
 .git
 .gitignore
 .env

@@ -625,4 +625,6 @@ def _ok(answer: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _hash(text: str) -> str:
-    return hashlib.sha1(text.strip().lower().encode()).hexdigest()[:16]
+    return hashlib.sha1(
+        text.strip().lower().encode(), usedforsecurity=False
+    ).hexdigest()[:16]

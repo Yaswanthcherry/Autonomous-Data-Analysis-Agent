@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from core.database import get_db
@@ -37,10 +38,20 @@ async def start_analysis(
     await db.commit()
     await db.refresh(job)
 
-    # Trigger Celery task
-    run_analysis_pipeline.delay(
-        job.id, dataset_id, dataset.file_path, dataset.file_type
-    )
+    # Trigger Celery task with graceful broker-unavailable handling
+    try:
+        run_analysis_pipeline.delay(
+            job.id, dataset_id, dataset.file_path, dataset.file_type
+        )
+    except Exception as exc:
+        logger.error(f"Celery dispatch failed for job {job.id}: {exc}")
+        job.status = "failed"
+        job.error_message = "Analysis task queue unavailable"
+        await db.commit()
+        raise HTTPException(
+            status_code=503,
+            detail="Analysis task queue is temporarily unavailable",
+        )
 
     return {"job_id": job.id, "status": "pending"}
 

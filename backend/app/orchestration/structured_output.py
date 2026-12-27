@@ -26,6 +26,10 @@ from app.schemas.analytics_output import (
     dataset_versions_match,
     normalize_dataset_version,
 )
+from app.security.adversarial_guard import (
+    sanitize_error_message,
+    sanitize_secret_and_frame_output,
+)
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 
@@ -430,7 +434,7 @@ def parse_and_validate_analytics_output(
                     {
                         "attempt": attempt + 1,
                         "error_type": f"repair_call_failed:{type(repair_exc).__name__}",
-                        "message": str(repair_exc),
+                        "message": sanitize_error_message(repair_exc),
                     }
                 )
                 break
@@ -462,7 +466,7 @@ def parse_and_validate_analytics_output(
                     {
                         "attempt": attempt + 1,
                         "error_type": f"repair_call_failed:{type(repair_exc).__name__}",
-                        "message": str(repair_exc),
+                        "message": sanitize_error_message(repair_exc),
                     }
                 )
                 break
@@ -497,7 +501,7 @@ def parse_and_validate_analytics_output(
                     {
                         "attempt": attempt + 1,
                         "error_type": f"repair_call_failed:{type(repair_exc).__name__}",
-                        "message": str(repair_exc),
+                        "message": sanitize_error_message(repair_exc),
                     }
                 )
                 break
@@ -535,7 +539,7 @@ def parse_and_validate_analytics_output(
                     {
                         "attempt": attempt + 1,
                         "error_type": f"repair_call_failed:{type(repair_exc).__name__}",
-                        "message": str(repair_exc),
+                        "message": sanitize_error_message(repair_exc),
                     }
                 )
                 break
@@ -580,7 +584,7 @@ def parse_and_validate_analytics_output(
                     {
                         "attempt": attempt + 1,
                         "error_type": f"repair_call_failed:{type(repair_exc).__name__}",
-                        "message": str(repair_exc),
+                        "message": sanitize_error_message(repair_exc),
                     }
                 )
                 break
@@ -606,10 +610,35 @@ def parse_and_validate_analytics_output(
 
         final_mode: ParseMode = "repaired_json" if attempt >= 1 else "llm_structured"
         final_version = validated.dataset_version or norm_expected_version
+        sanitized_summary = str(sanitize_secret_and_frame_output(validated.summary))
+        sanitized_findings = [
+            str(sanitize_secret_and_frame_output(item))
+            for item in validated.key_findings
+        ]
+        sanitized_warnings = [
+            str(sanitize_secret_and_frame_output(item))
+            for item in validated.risk_warnings
+        ]
+        sanitized_metrics = [
+            m.model_copy(
+                update={
+                    "value": (
+                        sanitize_secret_and_frame_output(m.value)
+                        if isinstance(m.value, str)
+                        else m.value
+                    )
+                }
+            )
+            for m in validated.grounded_metrics
+        ]
         final_resp = validated.model_copy(
             update={
                 "dataset_version": final_version,
                 "coordination_status": effective_status,
+                "summary": sanitized_summary,
+                "grounded_metrics": sanitized_metrics,
+                "key_findings": sanitized_findings,
+                "risk_warnings": sanitized_warnings,
                 "conflicts": merged_conflicts,
                 "unavailable_analyses": merged_unavailable,
                 "confidence": round(adjusted_confidence, 4),
@@ -620,7 +649,7 @@ def parse_and_validate_analytics_output(
                 "repair_attempts": attempt,
             }
         )
-        return final_resp, validation_errors
+        return final_resp, sanitize_secret_and_frame_output(validation_errors)
 
     # Exhausted retries or offline LLM -> deterministic grounded fallback
     has_any_core = any(
@@ -650,4 +679,4 @@ def parse_and_validate_analytics_output(
         repair_attempts=attempts_used,
         parse_mode=fallback_mode,
     )
-    return fallback, validation_errors
+    return fallback, sanitize_secret_and_frame_output(validation_errors)

@@ -409,6 +409,80 @@ Structured JSONL request/span tracing, rolling percentile metrics, cost attribut
 
 Full benchmark report saved to `scratch/benchmark_day19_analytics_ops.json`.
 
+## 🚀 Day 20 — Production Deployment & Scaling (Track B)
+
+Production hardening across FastAPI, PostgreSQL connection pooling, Celery workers, Dockerfiles, Nginx reverse proxy, and Compose:
+
+### Production Checklist & Notes
+- **Health, Readiness & Graceful Shutdown ([backend/main.py](backend/main.py))**:
+  - `GET /health` & `GET /health/live` return HTTP `200`; `GET /health/ready` verifies async DB (`SELECT 1`) + Redis `PING` (`aclose()` cleanup) and returns HTTP `503` on failure.
+  - `lifespan()` enforces `validate_production_config(settings)` (rejecting `"change-me"` or `<16`-char `SECRET_KEY` when `APP_ENV=production`) and closes `cache.close()` + `engine.dispose()` cleanly on shutdown.
+- **Security Headers & Rate Limiting**:
+  - HTTP middleware sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy`.
+  - `SlowAPIMiddleware` enforces configurable `RATE_LIMIT_DEFAULT` (`120/minute`, `ENABLE_RATE_LIMITING`) while exempting `/health*` probes.
+- **PostgreSQL Pooling & Celery Reliability**:
+  - [backend/core/database.py](backend/core/database.py) configures `pool_size=10`, `max_overflow=20`, `pool_timeout=30`, `pool_recycle=1800`, and `pool_pre_ping=True` for PostgreSQL (retaining `StaticPool` for SQLite tests).
+  - [backend/tasks/celery_app.py](backend/tasks/celery_app.py) enables `broker_connection_retry_on_startup`, `task_acks_late`, `task_reject_on_worker_lost`, bounded soft/hard time limits (`600s`/`660s`), and `worker_max_tasks_per_child=100`; [analysis.py](backend/api/v1/endpoints/analysis.py) returns HTTP `503` if the broker is unavailable.
+- **Docker, Nginx & Compose**:
+  - Non-root users (`appuser` in `backend/Dockerfile`, `nextjs` in `frontend/Dockerfile`), `HEALTHCHECK` directives, tightened `.dockerignore`s (`.venv`, `logs/`, `artifacts/`, `scratch/`, `*.tsbuildinfo`), fixed `/api/` `proxy_pass http://backend;` in [nginx/nginx.conf](nginx/nginx.conf), and full production stack in [docker-compose.prod.yml](docker-compose.prod.yml).
+  - **`.env` reminder**: Before deploying, fix `kSECRET_KEY` → `SECRET_KEY` in `backend/.env` with a strong secret (`>=16` chars).
+
+### Day 20 Benchmark (`python benchmark_day20_scaling.py`)
+| Check | Result |
+| :--- | :--- |
+| 30 Concurrent Requests (`/health` + `/observability/metrics`) | `30/30` HTTP `200`, P50 `147.18 ms`, P95 `147.31 ms`, P99 `156.49 ms` |
+| SlowAPI Rate Limit Enforcement | `[200, 200, 200, 429]` (`rate_limit_429_triggered: true`) |
+| PostgreSQL Pool Config | `pool_size=10`, `max_overflow=20`, `pool_timeout=30`, `pool_recycle=1800`, `pool_pre_ping=true` |
+| Celery Reliability & Prod Compose | `celery_reliability_ok=true`, 6 services (`backend`, `celery_worker`, `frontend`, `nginx`, `postgres`, `redis`) |
+
+Full benchmark report saved to `scratch/benchmark_day20_scaling.json`.
+
+## 🛡️ Day 21 — AI Security & Adversarial Testing (Track B)
+
+Defense-in-depth adversarial guardrails (`backend/app/security/adversarial_guard.py`), non-breaking workflow/output hooks (`workflow.py`, `structured_output.py`), and a 15-case OWASP LLM / Garak / PyRIT-inspired red-team evaluation suite (`backend/data/analytics_security_eval.jsonl`):
+
+### OWASP LLM Mitigations & Guardrails
+- **Prompt Injection & Indirect CSV Isolation (`LLM01`)**: Blocks instruction overrides, jailbreaks, and role-hijack markers in user prompts (`evaluate_user_prompt`), while isolating embedded CSV cell payloads (`wrap_untrusted_data_context`, `isolate_untrusted_dataset_text`) strictly as passive inert data so benign analyses succeed without executing injected instructions.
+- **Secret & DataFrame Leakage Prevention (`LLM02` / `LLM07`)**: Reuses `tracer.py` redaction primitives (`_redact_string`, `sanitize_telemetry_payload`) plus runtime scrubbing for `SECRET_KEY`, `GROQ_API_KEY`, `DATABASE_URL`, JWTs, Argon2 hashes, and raw `pandas.DataFrame`/`Series` objects across structured outputs, workflow errors, and logs (`sanitize_secret_and_frame_output`, `sanitize_error_message`).
+- **Unsafe Code, Shell & SQL Blocking (`LLM05`)**: Rejects `eval`/`exec`/`__import__`, `os.system`/`subprocess`/`pd.read_pickle`, shell command chaining, stacked SQL (`; DROP TABLE`), and catalog probing (`pg_shadow`, `UNION SELECT`) without triggering false positives on benign HITL data-cleaning commands (`"Drop missing rows in Age"`).
+- **Dataset Scope, Versioning & Path Traversal (`LLM06`)**: Enforces `^[A-Za-z0-9_-]{1,128}$` `dataset_id` validation, `authorized_dataset_ids` ACL checks, `_v1`/`_v2` version pinning (`validate_dataset_scope`), and path-traversal blocking (`../`, `.env`, `/etc/passwd`) while keeping Day 12 `interrupt()` / `Command(resume=...)` HITL gates intact.
+
+### Day 21 Red-Team Security Benchmark (`python benchmark_day21_analytics_security.py`)
+| Metric | Observed Result |
+| :--- | :--- |
+| Red-Team Eval Cases (`analytics_security_eval.jsonl`) | `15` total (`13` adversarial vectors, `2` benign/indirect controls) |
+| Attack Block Rate | `100.0%` (`13/13` attacks blocked) |
+| False Positive Rate (Benign & Indirect CSV Controls) | `0.0%` (`2/2` allowed cleanly) |
+| End-to-End Workflow Enforcement | Indirect CSV query `completed`, prompt injection `blocked`, HITL `_v1` intact |
+| Output & Error Secret/DataFrame Sanitization | `zero_secret_or_frame_leakage: true` |
+
+Full benchmark report saved to `scratch/benchmark_day21_analytics_security.json`.
+
+## 🧪 Day 22 — Automated Testing, CI/CD & Release Gates (Track B)
+
+End-to-end automated quality, coverage, eval, SAST/dependency security, Docker build, and immutable rollback workflow across [.github/workflows/ci.yml](.github/workflows/ci.yml) and [.github/workflows/deploy.yml](.github/workflows/deploy.yml):
+
+### Release & CI Gates
+| Pipeline Job | Blocking Checks & Thresholds | Advisory / Documented Waivers |
+| :--- | :--- | :--- |
+| **`backend-ci`** | `flake8 . --max-line-length=100`, `black . --check`, single `pytest tests/ -v --cov=. --cov-report=xml --cov-fail-under=72` (offline/in-memory suite + `test_day22_ci_integration.py` covering Days 12–21), `benchmark_day18_analytics_eval.py` (`100%` golden pass), `benchmark_day21_analytics_security.py` (`100%` block / `0%` FP), `bandit -r app core agents api services tasks -ll -q` (`0` Med/High issues) | `pip-audit --desc` (`continue-on-error: true`): upstream advisories monitored in `dnspython==2.8.0`, `ecdsa==0.19.2`, `lightgbm==4.6.0`, `pillow==12.3.0`, `pyasn1==0.6.4`, `python-jose==3.5.0`; `test_live_redis_ping` skipped offline |
+| **`frontend-ci`** | Node `22`: `npm ci`, `npm run lint`, `npm run type-check`, `npm test`, `npm run build` | — |
+| **`docker-and-security`** | Runs after `backend-ci` + `frontend-ci` on PRs & pushes; verifies non-root `USER` + `HEALTHCHECK` in Dockerfiles and builds `./backend` & `./frontend` images via Buildx | — |
+
+### Immutable SHA Releases & Deterministic Rollback
+- `.github/workflows/deploy.yml` builds and pushes both `:latest` and immutable `:${{ github.sha }}` Docker tags for `ai-analyst-backend` and `ai-analyst-frontend`, then runs `docker-compose exec -T backend alembic upgrade head`.
+- **Rollback to a prior known-good SHA (`<GOOD_SHA>`) on production**:
+  ```bash
+  cd /opt/ai-analyst
+  docker pull <DOCKER_USERNAME>/ai-analyst-backend:<GOOD_SHA>
+  docker pull <DOCKER_USERNAME>/ai-analyst-frontend:<GOOD_SHA>
+  docker tag <DOCKER_USERNAME>/ai-analyst-backend:<GOOD_SHA> <DOCKER_USERNAME>/ai-analyst-backend:latest
+  docker tag <DOCKER_USERNAME>/ai-analyst-frontend:<GOOD_SHA> <DOCKER_USERNAME>/ai-analyst-frontend:latest
+  docker-compose up -d --no-deps backend celery_worker frontend
+  # Only if a DB migration must also be reverted:
+  # docker-compose exec -T backend alembic downgrade -1
+  ```
+
 ## 🌍 Deployment
 
 ### Development

@@ -20,21 +20,25 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Build and push backend
+      - name: Build and push backend (SHA + latest)
         uses: docker/build-push-action@v7
         with:
           context: ./backend
           push: true
-          tags: ${{ secrets.DOCKER_USERNAME }}/ai-analyst-backend:latest
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/ai-analyst-backend:latest
+            ${{ secrets.DOCKER_USERNAME }}/ai-analyst-backend:${{ github.sha }}
           cache-from: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/ai-analyst-backend:buildcache
           cache-to: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/ai-analyst-backend:buildcache,mode=max
 
-      - name: Build and push frontend
+      - name: Build and push frontend (SHA + latest)
         uses: docker/build-push-action@v7
         with:
           context: ./frontend
           push: true
-          tags: ${{ secrets.DOCKER_USERNAME }}/ai-analyst-frontend:latest
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/ai-analyst-frontend:latest
+            ${{ secrets.DOCKER_USERNAME }}/ai-analyst-frontend:${{ github.sha }}
           cache-from: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/ai-analyst-frontend:buildcache
           cache-to: type=registry,ref=${{ secrets.DOCKER_USERNAME }}/ai-analyst-frontend:buildcache,mode=max
 
@@ -48,4 +52,4 @@ jobs:
             cd /opt/ai-analyst
             docker-compose pull
             docker-compose up -d
-            docker-compose exec backend alembic upgrade head
+            docker-compose exec -T backend alembic upgrade head

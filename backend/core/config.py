@@ -43,7 +43,27 @@ class Settings(BaseSettings):
     CHECKPOINTER_POSTGRES_URI: str = ""  # Optional Postgres DSN for PostgresSaver
     ENABLE_LANGGRAPH_WORKFLOW: bool = True
 
+    # ── Day 20: Production scaling, pooling, rate limiting & worker safety ────
+    ENABLE_RATE_LIMITING: bool = True
+    RATE_LIMIT_DEFAULT: str = "120/minute"
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
+    DB_POOL_TIMEOUT: int = 30
+    DB_POOL_RECYCLE: int = 1800
+    CELERY_TASK_SOFT_TIME_LIMIT: int = 600
+    CELERY_TASK_TIME_LIMIT: int = 660
+
     model_config = {"env_file": ".env", "extra": "ignore"}
+
+
+def validate_production_config(cfg: Settings) -> None:
+    """Fail fast in production when unsafe default secrets are configured."""
+    if (cfg.APP_ENV or "").strip().lower() == "production":
+        secret = (cfg.SECRET_KEY or "").strip()
+        if not secret or secret == "change-me" or len(secret) < 16:
+            raise ValueError(
+                "Unsafe SECRET_KEY in production: set a strong SECRET_KEY (>=16 chars)."
+            )
 
 
 settings = Settings()

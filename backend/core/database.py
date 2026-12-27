@@ -1,20 +1,31 @@
+from typing import Any
+
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import StaticPool
 from core.config import settings
 
-# StaticPool needed for SQLite in async mode
-_connect_args = {}
-_poolclass = None
-if settings.DATABASE_URL.startswith("sqlite"):
-    _connect_args = {"check_same_thread": False}
-    _poolclass = StaticPool
+
+def build_engine_kwargs(database_url: str) -> dict[str, Any]:
+    """Build SQLAlchemy async engine kwargs tailored to SQLite vs PostgreSQL."""
+    if (database_url or "").startswith("sqlite"):
+        return {
+            "connect_args": {"check_same_thread": False},
+            "poolclass": StaticPool,
+        }
+    return {
+        "pool_size": settings.DB_POOL_SIZE,
+        "max_overflow": settings.DB_MAX_OVERFLOW,
+        "pool_timeout": settings.DB_POOL_TIMEOUT,
+        "pool_recycle": settings.DB_POOL_RECYCLE,
+        "pool_pre_ping": True,
+    }
+
 
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
-    connect_args=_connect_args,
-    **({"poolclass": _poolclass} if _poolclass else {}),
+    **build_engine_kwargs(settings.DATABASE_URL),
 )
 
 AsyncSessionLocal = async_sessionmaker(
