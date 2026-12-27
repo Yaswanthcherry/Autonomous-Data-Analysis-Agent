@@ -1,9 +1,14 @@
 import axios from "axios";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+const API_BASE = RAW_API_URL.endsWith("/api/v1")
+  ? RAW_API_URL
+  : `${RAW_API_URL}/api/v1`;
 
 export const api = axios.create({
-  baseURL: `${API_URL}/api/v1`,
+  baseURL: API_BASE,
   headers: { "Content-Type": "application/json" },
 });
 
@@ -25,7 +30,7 @@ api.interceptors.response.use(
       original._retry = true;
       try {
         const refresh = localStorage.getItem("refresh_token");
-        const { data } = await axios.post(`${API_URL}/api/v1/auth/refresh`, {
+        const { data } = await axios.post(`${API_BASE}/auth/refresh`, {
           refresh_token: refresh,
         });
         localStorage.setItem("access_token", data.access_token);
@@ -178,7 +183,7 @@ export const queryApi = {
 export const reportsApi = {
   get: (jobId: string) => api.get(`/reports/${jobId}`),
   downloadUrl: (jobId: string) =>
-    `${API_URL}/api/v1/reports/${jobId}/download`,
+    `${API_BASE}/reports/${jobId}/download`,
 };
 
 // ── Users ──

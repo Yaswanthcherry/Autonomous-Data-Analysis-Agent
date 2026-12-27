@@ -483,6 +483,15 @@ End-to-end automated quality, coverage, eval, SAST/dependency security, Docker b
   # docker-compose exec -T backend alembic downgrade -1
   ```
 
+## ☁️ Day 23 — Production Cloud Deployment (Track B)
+
+Repeatable cloud container configuration, secret-template alignment, and deployment runbook across [DEPLOYMENT.md](DEPLOYMENT.md), [frontend/Dockerfile](frontend/Dockerfile), [docker-compose.prod.yml](docker-compose.prod.yml), [.env.example](.env.example), and [backend/.env.example](backend/.env.example):
+
+- **Frontend Build-Time API Parity**: [frontend/Dockerfile](frontend/Dockerfile) accepts `ARG NEXT_PUBLIC_API_URL=/api/v1` / `ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}` at the `builder` stage, passed via `docker-compose.prod.yml` `build.args`; [frontend/src/lib/api.ts](frontend/src/lib/api.ts) and [frontend/src/lib/useJobStream.ts](frontend/src/lib/useJobStream.ts) normalize `/api/v1` suffixes cleanly to prevent `/api/v1/api/v1` double-prefixing behind Nginx.
+- **Cloud Secret Injection & Safe Defaults**: `docker-compose.prod.yml` marks `env_file` entries optional (`required: false`) so cloud platforms can inject secrets natively, and defaults `CHECKPOINTER_BACKEND` to `memory` unless Postgres checkpointer dependencies are explicitly installed.
+- **Env Templates & Production Runbook**: Added [backend/.env.example](backend/.env.example) and updated [.env.example](.env.example) with all Groq, CORS, LangGraph checkpointer, DB pool, rate-limit, and frontend settings; [DEPLOYMENT.md](DEPLOYMENT.md) documents SQLite MVP vs. PostgreSQL+Redis multi-worker profiles, external TLS termination, health probes (`/health`, `/health/live`, `/health/ready`), and SHA-pinned rollbacks.
+- **Parity Verification**: `backend/tests/test_day23_deployment.py` verifies Compose/Dockerfile/env-template parity, `/api/v1` URL normalization, and `validate_production_config` offline.
+
 ## 🌍 Deployment
 
 ### Development

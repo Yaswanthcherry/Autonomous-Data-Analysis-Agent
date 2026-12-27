@@ -17,9 +17,14 @@ export function useJobStream(jobId: string | null) {
     if (!jobId) return;
 
     const token = localStorage.getItem("access_token");
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const rawApiUrl = (
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+    ).replace(/\/+$/, "");
+    const apiBase = rawApiUrl.endsWith("/api/v1")
+      ? rawApiUrl
+      : `${rawApiUrl}/api/v1`;
     // SSE with token in query param (EventSource doesn't support headers)
-    const url = `${API_URL}/api/v1/events/${jobId}/stream?token=${token}`;
+    const url = `${apiBase}/events/${jobId}/stream?token=${token}`;
 
     const es = new EventSource(url);
     esRef.current = es;
