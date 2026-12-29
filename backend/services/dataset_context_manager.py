@@ -9,7 +9,9 @@ Cache key: RedisCache.dataset_meta_key(dataset_id)
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import os
+import threading
 from typing import Any, Optional
 
 import pandas as pd
@@ -17,11 +19,15 @@ from loguru import logger
 
 from services.redis_cache import cache
 
+_LOCAL_META_MAX_ENTRIES = 64
+_LOCAL_META_LOCK = threading.Lock()
+_LOCAL_META_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
 
 class DatasetContextManager:
     """
-    Builds a metadata dict from a loaded DataFrame and caches it in Redis.
-    Does NOT own the DataFrame — callers pass it in.
+    Builds a metadata dict from a DataFrame and caches it in Redis + bounded local LRU.
+    Supports optional `dataset_version` scoping so `_v1`/`_v2` mutations never serve stale stats.
     """
 
     async def get_or_build(
@@ -29,30 +35,91 @@ class DatasetContextManager:
         dataset_id: str,
         df: pd.DataFrame,
         file_path: str,
+        dataset_version: Optional[int] = None,
     ) -> dict[str, Any]:
         """
-        Return cached metadata if available, otherwise compute and cache it.
-        This is the main entry-point used by the Fast Query Engine.
+        Return cached metadata if available (Redis or local LRU), otherwise build and cache it.
         """
-        key = cache.dataset_meta_key(dataset_id)
-        cached = await cache.get(key)
+        key = cache.dataset_meta_key(dataset_id, dataset_version)
+        cached = await self.get_cached(dataset_id, dataset_version=dataset_version)
         if cached is not None:
             logger.debug(f"[ctx:hit]  dataset_id={dataset_id[:8]}")
             return cached
 
         logger.debug(f"[ctx:miss] dataset_id={dataset_id[:8]} — building metadata")
         meta = self._build(df, file_path)
+        self.set_local_cached(dataset_id, meta, dataset_version=dataset_version)
         await cache.set(key, meta)
         return meta
 
-    async def get_cached(self, dataset_id: str) -> Optional[dict[str, Any]]:
-        """Return metadata only if already cached — no file I/O."""
-        return await cache.get(cache.dataset_meta_key(dataset_id))
+    async def get_cached(
+        self,
+        dataset_id: str,
+        dataset_version: Optional[int] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Return metadata if already cached (local LRU first, then Redis)."""
+        key = cache.dataset_meta_key(dataset_id, dataset_version)
+        with _LOCAL_META_LOCK:
+            local = _LOCAL_META_CACHE.get(key)
+            if local is not None:
+                _LOCAL_META_CACHE.move_to_end(key)
+                return dict(local)
+        cached = await cache.get(key)
+        if cached is not None:
+            self.set_local_cached(dataset_id, cached, dataset_version=dataset_version)
+            return cached
+        return None
 
-    async def invalidate(self, dataset_id: str) -> None:
-        """Evict cached metadata (call after dataset replacement)."""
-        await cache.delete(cache.dataset_meta_key(dataset_id))
-        logger.info(f"[ctx:evict] dataset_id={dataset_id[:8]}")
+    async def invalidate(
+        self,
+        dataset_id: str,
+        dataset_version: Optional[int] = None,
+    ) -> None:
+        """Evict cached metadata from both local LRU and Redis."""
+        evicted_keys = self.invalidate_local(
+            dataset_id, dataset_version=dataset_version
+        )
+        redis_keys = set(evicted_keys) | {
+            cache.dataset_meta_key(dataset_id, dataset_version)
+        }
+        for r_key in redis_keys:
+            await cache.delete(r_key)
+        logger.info(f"[ctx:evict] dataset_id={dataset_id[:8]} keys={len(redis_keys)}")
+
+    @staticmethod
+    def set_local_cached(
+        dataset_id: str,
+        meta: dict[str, Any],
+        dataset_version: Optional[int] = None,
+    ) -> None:
+        key = cache.dataset_meta_key(dataset_id, dataset_version)
+        with _LOCAL_META_LOCK:
+            _LOCAL_META_CACHE[key] = dict(meta)
+            _LOCAL_META_CACHE.move_to_end(key)
+            while len(_LOCAL_META_CACHE) > _LOCAL_META_MAX_ENTRIES:
+                _LOCAL_META_CACHE.popitem(last=False)
+
+    @staticmethod
+    def invalidate_local(
+        dataset_id: str,
+        dataset_version: Optional[int] = None,
+    ) -> list[str]:
+        """Synchronously evict local metadata cache entries (used by sync workflow nodes)."""
+        base_prefix = f"ds:meta:{dataset_id}"
+        removed: list[str] = []
+        with _LOCAL_META_LOCK:
+            if dataset_version is not None:
+                ver_key = cache.dataset_meta_key(dataset_id, dataset_version)
+                for candidate in (ver_key, base_prefix):
+                    if candidate in _LOCAL_META_CACHE:
+                        _LOCAL_META_CACHE.pop(candidate, None)
+                        removed.append(candidate)
+            else:
+                for k in list(_LOCAL_META_CACHE.keys()):
+                    if k == base_prefix or k.startswith(f"{base_prefix}:v"):
+                        _LOCAL_META_CACHE.pop(k, None)
+                        removed.append(k)
+        return removed
 
     # ── Internal ───────────────────────────────────────────────────────────────
 

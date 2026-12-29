@@ -9,6 +9,8 @@ from core.config import settings
 from models.user import User
 from models.dataset import Dataset
 from loguru import logger
+from app.orchestration.transformations import invalidate_dataframe_cache
+from services.dataset_context_manager import DatasetContextManager
 
 router = APIRouter()
 
@@ -129,7 +131,9 @@ async def delete_dataset(
         raise HTTPException(status_code=404, detail="Dataset not found")
 
     if os.path.exists(dataset.file_path):
+        invalidate_dataframe_cache(dataset.file_path)
         os.remove(dataset.file_path)
 
+    await DatasetContextManager().invalidate(dataset_id)
     await db.delete(dataset)
     await db.commit()

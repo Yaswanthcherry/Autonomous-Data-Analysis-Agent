@@ -635,6 +635,10 @@ class AnalysisWorkflowRunner:
                 }
 
             df_new, summary, next_version, new_path, new_meta = op_res
+            DatasetContextManager.invalidate_local(dataset_id)
+            DatasetContextManager.set_local_cached(
+                dataset_id, new_meta, dataset_version=next_version
+            )
             self.memory.register_version(
                 session_id=session_id,
                 new_file_path=new_path,

@@ -492,6 +492,27 @@ Repeatable cloud container configuration, secret-template alignment, and deploym
 - **Env Templates & Production Runbook**: Added [backend/.env.example](backend/.env.example) and updated [.env.example](.env.example) with all Groq, CORS, LangGraph checkpointer, DB pool, rate-limit, and frontend settings; [DEPLOYMENT.md](DEPLOYMENT.md) documents SQLite MVP vs. PostgreSQL+Redis multi-worker profiles, external TLS termination, health probes (`/health`, `/health/live`, `/health/ready`), and SHA-pinned rollbacks.
 - **Parity Verification**: `backend/tests/test_day23_deployment.py` verifies Compose/Dockerfile/env-template parity, `/api/v1` URL normalization, and `validate_production_config` offline.
 
+## ⚡ Day 24 — Performance Optimization & Scalability (Track B)
+
+Loader caching, dtype downcasting, chunked CSV streaming, version-scoped cache invalidation, and bounded large-dataset analytics across [transformations.py](backend/app/orchestration/transformations.py), [dataset_context_manager.py](backend/services/dataset_context_manager.py), [fast_query_engine.py](backend/services/fast_query_engine.py), [redis_cache.py](backend/services/redis_cache.py), and [data_profiler.py](backend/services/data_profiler.py) / [eda_service.py](backend/services/eda_service.py) / [anomaly_detector.py](backend/services/anomaly_detector.py):
+
+### Optimizations Implemented
+- **Fingerprint LRU Loader + Downcasting + Chunked CSV ([transformations.py](backend/app/orchestration/transformations.py))**: Thread-safe bounded `OrderedDict` cache (`MAX_ENTRIES=8`) keyed by `(resolved_path, mtime_ns, size, optimize_dtypes)` using Pandas CoW shallow copies eliminates redundant 3x–4x disk reads across parallel subgraph branches without putting DataFrames into LangGraph state; `downcast_dataframe` shrinks wide int/float columns and `load_csv_chunked_summary` streams large CSVs in `chunksize` batches with Welford running statistics.
+- **Version-Scoped Cache & HITL Invalidation ([redis_cache.py](backend/services/redis_cache.py), [dataset_context_manager.py](backend/services/dataset_context_manager.py), [fast_query_engine.py](backend/services/fast_query_engine.py))**: Optional `dataset_version` scoping (`ds:meta:{dataset_id}:v{version}`, `qr:{job_id}:v{version}:{hash}`), sub-ms in-process LRU fallback when Redis is offline, and automatic eviction in `_node_execute_approved_action` ([workflow.py](backend/app/orchestration/workflow.py)) and `delete_dataset` ([datasets.py](backend/api/v1/endpoints/datasets.py)).
+- **Bounded Large-Dataset Compute**: Deterministic sampling caps (`large_row_threshold=50_000`, `iso_sample_cap=20_000`, `max_corr_cols=30`) keep small/medium datasets exact while bounding `DataProfiler`, `EDAService`, and `AnomalyDetector` complexity on large tables.
+
+### Day 24 Scalability Benchmark (`60,000`-Row CSV, `python benchmark_day24_scalability.py`)
+| Benchmark Scenario | Before (Baseline) | After (Day 24) | Improvement |
+| :--- | :---: | :---: | :---: |
+| Single DataFrame Memory (`downcast_dataframe`) | `3.662 MB` | `2.175 MB` | `40.61%` smaller |
+| Repeated 3x Branch Load (`load_dataframe`) | `211.38 ms` / `13.434 MB` peak | `75.37 ms` / `6.773 MB` peak | `2.80x` faster |
+| CSV Summary (`Eager Profiler` vs `Chunked 10K`) | `563.03 ms` / `9.87 MB` peak | `205.95 ms` / `2.252 MB` peak | `77.18%` peak RAM reduction |
+| Large Analytics Compute (`Profiler+EDA+Anomaly`) | `3733.73 ms` | `1929.00 ms` | `1.94x` faster |
+| Concurrent Subgraph (`4` workers, `60K` rows) | — | `P50 2292.97 ms`, `P95 2325.23 ms` | `1.716 req/s`, `4/4` completed |
+| `_v0 -> _v1` Cache Invalidation (HITL Resume) | Stale/unversioned keys | `v0_evicted=true`, `v1_warmed=true` | Zero stale reads |
+
+Full benchmark report saved to `scratch/benchmark_day24_scalability.json`.
+
 ## 🌍 Deployment
 
 ### Development

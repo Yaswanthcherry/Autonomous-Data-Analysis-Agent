@@ -7,8 +7,10 @@ Response time target: <100ms for cached metadata, <500ms for live computation.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import hashlib
 import re
+import threading
 from typing import Any, Optional
 
 import pandas as pd
@@ -18,12 +20,30 @@ from services.redis_cache import cache
 
 ctx_mgr = DatasetContextManager()
 
+_LOCAL_QUERY_MAX_ENTRIES = 128
+_LOCAL_QUERY_LOCK = threading.Lock()
+_LOCAL_QUERY_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
 
 class FastQueryEngine:
     """
     Answers simple questions using cached dataset metadata or Pandas aggregation.
     Always returns a structured dict so the API layer can serialize it consistently.
     """
+
+    @staticmethod
+    def invalidate_local(job_id: Optional[str] = None) -> int:
+        """Evict local query-result fallback entries for a job (or all if None)."""
+        with _LOCAL_QUERY_LOCK:
+            if job_id is None:
+                n = len(_LOCAL_QUERY_CACHE)
+                _LOCAL_QUERY_CACHE.clear()
+                return n
+            prefix = f"qr:{job_id}:"
+            keys = [k for k in _LOCAL_QUERY_CACHE if k.startswith(prefix)]
+            for k in keys:
+                _LOCAL_QUERY_CACHE.pop(k, None)
+            return len(keys)
 
     async def answer(
         self,
@@ -32,29 +52,49 @@ class FastQueryEngine:
         job_id: str,
         df: Optional[pd.DataFrame] = None,
         file_path: str = "",
+        dataset_version: Optional[int] = None,
     ) -> dict[str, Any]:
         """
         Main entry-point.
 
-        1. Check Redis query-result cache (keyed by job_id + question hash).
+        1. Check Redis (and local LRU fallback) query-result cache scoped by version.
         2. If miss, fetch/build dataset metadata.
         3. Dispatch to the appropriate handler.
         4. Cache and return the result.
         """
         q_hash = _hash(question)
-        cache_key = cache.query_result_key(job_id, q_hash)
+        cache_key = cache.query_result_key(
+            job_id, q_hash, dataset_version=dataset_version
+        )
 
-        # ── Cache hit ──────────────────────────────────────────────────────────
-        cached_result = await cache.get(cache_key)
+        # ── Cache hit (local LRU first for sub-ms hits, then Redis) ────────────
+        cached_result: Optional[dict[str, Any]] = None
+        with _LOCAL_QUERY_LOCK:
+            local_hit = _LOCAL_QUERY_CACHE.get(cache_key)
+            if local_hit is not None:
+                _LOCAL_QUERY_CACHE.move_to_end(cache_key)
+                cached_result = dict(local_hit)
+        if cached_result is None:
+            cached_result = await cache.get(cache_key)
         if cached_result is not None:
             cached_result["from_cache"] = True
             return cached_result
 
         # ── Build / fetch metadata ─────────────────────────────────────────────
         if df is not None:
-            meta = await ctx_mgr.get_or_build(dataset_id, df, file_path)
+            if dataset_version is not None:
+                meta = await ctx_mgr.get_or_build(
+                    dataset_id, df, file_path, dataset_version=dataset_version
+                )
+            else:
+                meta = await ctx_mgr.get_or_build(dataset_id, df, file_path)
         else:
-            meta = await ctx_mgr.get_cached(dataset_id)
+            if dataset_version is not None:
+                meta = await ctx_mgr.get_cached(
+                    dataset_id, dataset_version=dataset_version
+                )
+            else:
+                meta = await ctx_mgr.get_cached(dataset_id)
             if meta is None:
                 return {
                     "answer": "Dataset metadata not available. Please run the full analysis first.",
@@ -66,7 +106,12 @@ class FastQueryEngine:
         result = _dispatch(question, meta, df)
         result["from_cache"] = False
 
-        # Cache for repeated identical questions
+        # Cache in both local LRU and Redis for repeated identical questions
+        with _LOCAL_QUERY_LOCK:
+            _LOCAL_QUERY_CACHE[cache_key] = dict(result)
+            _LOCAL_QUERY_CACHE.move_to_end(cache_key)
+            while len(_LOCAL_QUERY_CACHE) > _LOCAL_QUERY_MAX_ENTRIES:
+                _LOCAL_QUERY_CACHE.popitem(last=False)
         await cache.set(cache_key, result, ttl=600)  # 10-minute TTL for query results
         return result
 

@@ -9,11 +9,22 @@ from loguru import logger
 
 
 class AnomalyDetector:
-    def detect(self, df: pd.DataFrame) -> dict:
+    def detect(
+        self,
+        df: pd.DataFrame,
+        *,
+        large_row_threshold: int = 50_000,
+        iso_sample_cap: int = 20_000,
+    ) -> dict:
         logger.info("========== ANOMALY DETECTION STARTED ==========")
 
         try:
-            num_df = df.select_dtypes(include=[np.number]).copy()
+            work_df = (
+                df.sample(n=large_row_threshold, random_state=42)
+                if len(df) >= large_row_threshold
+                else df
+            )
+            num_df = work_df.select_dtypes(include=[np.number]).copy()
 
             if num_df.empty:
                 logger.warning("No numeric columns found.")
@@ -35,7 +46,9 @@ class AnomalyDetector:
             results = {
                 "iqr": self._iqr_outliers(num_df),
                 "zscore": self._zscore_outliers(num_df),
-                "isolation_forest": self._isolation_forest(num_df),
+                "isolation_forest": self._isolation_forest(
+                    num_df, sample_cap=iso_sample_cap
+                ),
             }
 
             logger.info("========== ANOMALY DETECTION COMPLETED ==========")
@@ -106,7 +119,7 @@ class AnomalyDetector:
 
         return outlier_info
 
-    def _isolation_forest(self, df: pd.DataFrame):
+    def _isolation_forest(self, df: pd.DataFrame, *, sample_cap: int = 20_000):
 
         try:
 
@@ -115,14 +128,21 @@ class AnomalyDetector:
                 return {"count": 0, "pct": 0, "indices": []}
 
             logger.info("Training Isolation Forest...")
-
-            clf = IsolationForest(
-                contamination=0.05, random_state=42, n_estimators=100, n_jobs=1
+            fit_df = (
+                df.sample(n=sample_cap, random_state=42) if len(df) > sample_cap else df
             )
 
-            preds = clf.fit_predict(df)
+            clf = IsolationForest(
+                contamination=0.05,
+                random_state=42,
+                n_estimators=100,
+                max_samples=min(256, len(fit_df)),
+                n_jobs=1,
+            )
 
-            anomaly_indices = np.where(preds == -1)[0].tolist()
+            preds = clf.fit_predict(fit_df)
+
+            anomaly_indices = fit_df.index[preds == -1].tolist()
 
             logger.info(
                 f"Isolation Forest finished. Found {len(anomaly_indices)} anomalies."
@@ -130,8 +150,9 @@ class AnomalyDetector:
 
             return {
                 "count": len(anomaly_indices),
-                "pct": round(len(anomaly_indices) / len(df) * 100, 2),
+                "pct": round(len(anomaly_indices) / len(fit_df) * 100, 2),
                 "indices": anomaly_indices[:100],
+                "sampled": len(df) > sample_cap,
             }
 
         except Exception as e:

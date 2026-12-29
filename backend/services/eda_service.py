@@ -8,8 +8,19 @@ from loguru import logger
 
 
 class EDAService:
-    def analyze(self, df: pd.DataFrame) -> dict:
-        num_df = df.select_dtypes(include=[np.number])
+    def analyze(
+        self,
+        df: pd.DataFrame,
+        *,
+        large_row_threshold: int = 50_000,
+        max_corr_cols: int = 30,
+    ) -> dict:
+        work_df = (
+            df.sample(n=large_row_threshold, random_state=42)
+            if len(df) >= large_row_threshold
+            else df
+        )
+        num_df = work_df.select_dtypes(include=[np.number])
         eda = {
             "correlation_matrix": {},
             "skewed_columns": [],
@@ -18,9 +29,10 @@ class EDAService:
             "class_balance": {},
         }
 
-        # Correlation matrix
+        # Bounded correlation matrix (sample rows & cap numeric columns on huge tables)
         if len(num_df.columns) >= 2:
-            corr = num_df.corr().round(4)
+            corr_cols = num_df.iloc[:, :max_corr_cols]
+            corr = corr_cols.corr().round(4)
             eda["correlation_matrix"] = corr.to_dict()
 
         # Skewness
@@ -32,7 +44,7 @@ class EDAService:
                 )
 
         # High cardinality
-        cat_df = df.select_dtypes(include="object")
+        cat_df = work_df.select_dtypes(include="object")
         for col in cat_df.columns:
             if cat_df[col].nunique() > 50:
                 eda["high_cardinality_columns"].append(
@@ -57,11 +69,14 @@ class EDAService:
             target = df.columns[-1]
 
         eda["target_candidate"] = target
-        if df[target].nunique() <= 20:
-            eda["class_balance"] = df[target].value_counts().to_dict()
+        if work_df[target].nunique() <= 20:
+            eda["class_balance"] = work_df[target].value_counts().to_dict()
 
         # Infer task type
-        if pd.api.types.is_numeric_dtype(df[target]) and df[target].nunique() > 10:
+        if (
+            pd.api.types.is_numeric_dtype(work_df[target])
+            and work_df[target].nunique() > 10
+        ):
             eda["task_type"] = "regression"
         else:
             eda["task_type"] = "classification"

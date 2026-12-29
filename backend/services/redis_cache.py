@@ -100,12 +100,18 @@ class RedisCache:
     # ── Convenience key helpers ────────────────────────────────────────────────
 
     @staticmethod
-    def dataset_meta_key(dataset_id: str) -> str:
-        return f"ds:meta:{dataset_id}"
+    def dataset_meta_key(dataset_id: str, dataset_version: Optional[int] = None) -> str:
+        if dataset_version is None:
+            return f"ds:meta:{dataset_id}"
+        return f"ds:meta:{dataset_id}:v{int(dataset_version)}"
 
     @staticmethod
-    def query_result_key(job_id: str, question_hash: str) -> str:
-        return f"qr:{job_id}:{question_hash}"
+    def query_result_key(
+        job_id: str, question_hash: str, dataset_version: Optional[int] = None
+    ) -> str:
+        if dataset_version is None:
+            return f"qr:{job_id}:{question_hash}"
+        return f"qr:{job_id}:v{int(dataset_version)}:{question_hash}"
 
     @staticmethod
     def job_channel(job_id: str) -> str:
