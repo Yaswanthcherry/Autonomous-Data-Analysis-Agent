@@ -116,3 +116,77 @@ class ReportAgent:
             requires_human_approval=requires_human_approval,
         )
         return resp, []
+
+    def run_with_envelope(
+        self,
+        profile: dict,
+        cleaning: dict,
+        eda: dict,
+        model_results: list,
+        findings: str,
+        feature_recs: str,
+        insights: str,
+        summary: str,
+        input_: ReportInput,
+        *,
+        dataset_id: str = "",
+        dataset_version: int = 0,
+        session_id: str | None = None,
+        correlation_id: str | None = None,
+    ):
+        """Validate inputs, build PDF report, and return an `AgentMessageEnvelope`."""
+        from app.orchestration.contracts import build_agent_envelope
+        from app.orchestration.retry_policy import classify_error_category
+
+        try:
+            if not isinstance(input_.output_dir, str) or not input_.output_dir.strip():
+                raise ValueError("ReportInput.output_dir must be a non-empty directory")
+
+            out = self.generate(
+                profile=profile or {},
+                cleaning=cleaning or {},
+                eda=eda or {},
+                model_results=model_results or [],
+                findings=findings or "",
+                feature_recs=feature_recs or "",
+                insights=insights or "",
+                summary=summary or "",
+                input_=input_,
+            )
+            return build_agent_envelope(
+                agent_name="ReportAgent",
+                task_id=f"report:{input_.job_id}",
+                status="ok",
+                result=out.model_dump(),
+                evidence=[
+                    {
+                        "dataset_id": dataset_id,
+                        "dataset_version": int(dataset_version),
+                        **({"session_id": session_id} if session_id else {}),
+                        "pdf_path": out.pdf_path,
+                        "page_count": out.page_count,
+                    }
+                ],
+                errors=[],
+                confidence=1.0,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            cat = classify_error_category(exc)
+            return build_agent_envelope(
+                agent_name="ReportAgent",
+                task_id=f"report:{input_.job_id}",
+                status="failed",
+                result={},
+                evidence=[
+                    {
+                        "dataset_id": dataset_id,
+                        "dataset_version": int(dataset_version),
+                        **({"session_id": session_id} if session_id else {}),
+                    }
+                ],
+                errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
+                error_category=cat,
+                confidence=0.0,
+                correlation_id=correlation_id,
+            )

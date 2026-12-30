@@ -62,3 +62,82 @@ class MLAgent:
             f"[{input_.job_id[:8]}] Trained {len(models)} models, best: {best_name}"
         )
         return output
+
+    def run_with_envelope(
+        self,
+        df: pd.DataFrame,
+        input_: MLInput,
+        *,
+        dataset_id: str = "",
+        dataset_version: int = 0,
+        session_id: str | None = None,
+        correlation_id: str | None = None,
+    ):
+        """Validate arguments, train ML models, and return a validated `AgentMessageEnvelope`."""
+        from app.orchestration.contracts import build_agent_envelope
+        from app.orchestration.retry_policy import classify_error_category
+
+        try:
+            if not isinstance(df, pd.DataFrame) or df.empty:
+                raise ValueError("MLAgent requires a non-empty pandas DataFrame")
+            if not input_.target_column or input_.target_column not in df.columns:
+                raise ValueError(
+                    f"Target column '{input_.target_column}' not found in dataset"
+                )
+            if input_.task_type not in ("classification", "regression"):
+                raise ValueError(
+                    f"Unsupported ML task_type '{input_.task_type}' for supervised training"
+                )
+
+            out = self.train(df, input_)
+            payload = out.model_dump()
+            evidence = [
+                {
+                    "dataset_id": dataset_id,
+                    "dataset_version": int(dataset_version),
+                    **({"session_id": session_id} if session_id else {}),
+                    "task_type": out.task_type,
+                    "target_column": out.target_column,
+                    "models_trained": [m.model_name for m in out.models],
+                    "best_model": out.best_model.model_name if out.best_model else None,
+                }
+            ]
+            return build_agent_envelope(
+                agent_name="MLAgent",
+                task_id=f"ml:{input_.job_id}",
+                status="ok" if out.models else "failed",
+                result=payload,
+                evidence=evidence,
+                errors=(
+                    []
+                    if out.models
+                    else [
+                        {
+                            "error_type": "NoModelsTrained",
+                            "message": "No models succeeded",
+                        }
+                    ]
+                ),
+                error_category=None if out.models else "execution_error",
+                confidence=1.0 if out.models else 0.0,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            cat = classify_error_category(exc)
+            return build_agent_envelope(
+                agent_name="MLAgent",
+                task_id=f"ml:{input_.job_id}",
+                status="failed",
+                result={},
+                evidence=[
+                    {
+                        "dataset_id": dataset_id,
+                        "dataset_version": int(dataset_version),
+                        **({"session_id": session_id} if session_id else {}),
+                    }
+                ],
+                errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
+                error_category=cat,
+                confidence=0.0,
+                correlation_id=correlation_id,
+            )

@@ -15,6 +15,12 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.retrieval.dataset_retriever import (
+    retrieve_relevant_chunks,
+    retrieve_relevant_schema,
+    validate_or_resolve_columns,
+)
+
 _RAW_DATA_KEYS = frozenset(
     {
         "raw_rows",
@@ -432,6 +438,10 @@ class AnalysisMemory:
                 for c in schema_cols
             ]
 
+            relevant_schema = retrieve_relevant_schema(
+                question, compact_schema, top_k=12
+            )
+
             recent_turns = [
                 {
                     "turn_index": t.turn_index,
@@ -439,9 +449,31 @@ class AnalysisMemory:
                     "answer_summary": t.answer_summary,
                     "resolved_columns": t.resolved_columns,
                     "topic": t.topic,
+                    "dataset_id": state.active_dataset_id,
+                    "dataset_version": state.active_version,
                 }
                 for t in state.analytical_history[-5:]
             ]
+
+            all_turns = [
+                {
+                    "turn_index": t.turn_index,
+                    "question": t.question,
+                    "answer_summary": t.answer_summary,
+                    "resolved_columns": t.resolved_columns,
+                    "topic": t.topic,
+                    "dataset_id": state.active_dataset_id,
+                    "dataset_version": t.active_version,
+                }
+                for t in state.analytical_history
+            ]
+            relevant_turns = retrieve_relevant_chunks(
+                question,
+                all_turns,
+                top_k=5,
+                dataset_id=state.active_dataset_id,
+                dataset_version=state.active_version,
+            )
 
             return {
                 "session_id": state.session_id,
@@ -454,22 +486,28 @@ class AnalysisMemory:
                 "col_count": state.schema_metadata.get("cols"),
                 "is_followup": is_followup,
                 "schema_summary": compact_schema,
+                "relevant_schema_summary": relevant_schema,
                 "mentioned_columns": mentioned,
                 "inherited_columns": inherited_cols,
                 "effective_columns": effective_cols,
                 "inherited_topic": state.last_topic,
                 "last_result_data": state.last_result_data,
                 "recent_turns": recent_turns,
+                "relevant_turns": relevant_turns,
             }
 
     @staticmethod
     def match_columns_in_text(
         text: str, schema_columns: list[dict[str, Any]]
     ) -> list[str]:
-        """Match column names or natural synonyms (e.g. gender -> Sex) against schema."""
+        """Match column names, synonyms, abbreviations, and fuzzy names via hybrid retrieval."""
         if not text or not schema_columns:
             return []
+        resolution = validate_or_resolve_columns(text, schema_columns, top_k=6)
+        if resolution.matched_columns:
+            return resolution.matched_columns
 
+        # Preserved fallback check for exact whole-word synonym map entries
         q_lower = text.lower()
         tokens = set(re.findall(r"[a-z0-9_]+", q_lower))
         col_lookup = {
@@ -477,25 +515,19 @@ class AnalysisMemory:
             for c in schema_columns
             if c.get("name")
         }
-
         matched: list[str] = []
-
-        # 1. Direct column name matches (exact token or whole-word substring)
         for col_lower, col_orig in col_lookup.items():
             if col_lower in tokens or re.search(
                 rf"\b{re.escape(col_lower)}\b", q_lower
             ):
                 if col_orig not in matched:
                     matched.append(col_orig)
-
-        # 2. Synonym matches (e.g., "gender" -> "Sex", "survival" -> "Survived")
         for keyword, candidate_names in _COLUMN_SYNONYMS.items():
             if keyword in tokens or re.search(rf"\b{re.escape(keyword)}\b", q_lower):
                 for cand in candidate_names:
                     if cand in col_lookup and col_lookup[cand] not in matched:
                         matched.append(col_lookup[cand])
                         break
-
         return matched
 
     def clear_session(self, session_id: str) -> None:

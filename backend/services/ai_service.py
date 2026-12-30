@@ -5,6 +5,7 @@ AI/LLM service — findings, features, insights, summary, chat Q&A
 import json
 
 from openai import AsyncOpenAI
+from app.retrieval.dataset_retriever import build_query_scoped_context
 from core.config import settings
 from core.error_handling import retry, openai_circuit_breaker
 from loguru import logger
@@ -143,28 +144,41 @@ If something isn't in the context, say so rather than guessing.
 
         messages = [{"role": "system", "content": system}]
 
-        context_str = json.dumps(
-            {
-                "profile": (
-                    context.get("results", [{}])[0].get("data", {})
-                    if context.get("results")
-                    else {}
+        scoped_payload: dict = {
+            "profile": (
+                context.get("results", [{}])[0].get("data", {})
+                if context.get("results")
+                else {}
+            ),
+            "task_type": next(
+                (
+                    r["data"].get("task_type")
+                    for r in context.get("results", [])
+                    if r.get("type") == "eda"
                 ),
-                "task_type": next(
-                    (
-                        r["data"].get("task_type")
-                        for r in context.get("results", [])
-                        if r.get("type") == "eda"
-                    ),
-                    None,
-                ),
-                "best_model": next(
-                    (m for m in context.get("models", []) if m.get("is_best")), {}
-                ),
-                "executive_summary": context.get("summary"),
-            },
-            indent=2,
-        )[:3000]
+                None,
+            ),
+            "best_model": next(
+                (m for m in context.get("models", []) if m.get("is_best")), {}
+            ),
+            "executive_summary": (context.get("summary") or "")[:600] or None,
+        }
+
+        if isinstance(context.get("active_dataset"), dict):
+            scoped_payload["active_dataset"] = build_query_scoped_context(
+                question,
+                context["active_dataset"],
+                context.get("relevant_turns") or history,
+                top_k_cols=10,
+                top_k_turns=4,
+                doc_chunks=context.get("doc_chunks"),
+            )
+
+        context_str = json.dumps(scoped_payload, indent=2)
+        if len(context_str) > 3800 and "results" in context:
+            # Trim generic result blob before ever dropping retrieved active_dataset schema
+            scoped_payload["profile"] = {}
+            context_str = json.dumps(scoped_payload, indent=2)[:3800]
 
         messages.append(
             {"role": "user", "content": f"Context from analysis:\n{context_str}"}

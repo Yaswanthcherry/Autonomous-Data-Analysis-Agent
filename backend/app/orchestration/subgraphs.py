@@ -64,6 +64,7 @@ class ParallelAnalysisState(TypedDict, total=False):
     file_type: str
     question: str
     max_retries: int
+    worker_timeout_seconds: Optional[float]
     schema_metadata: dict[str, Any]
 
     # Validation flag set before fan-out
@@ -108,12 +109,14 @@ class ParallelAnalysisToolkit:
         anomaly_detector: Optional[AnomalyDetector] = None,
         insight_agent: Optional[InsightAgent] = None,
         tracer: Optional[AnalyticsRequestTracer] = None,
+        worker_timeout_seconds: Optional[float] = 60.0,
     ) -> None:
         self.profiler = profiler or DataProfiler()
         self.eda_service = eda_service or EDAService()
         self.anomaly_detector = anomaly_detector or AnomalyDetector()
         self.insight_agent = insight_agent or InsightAgent()
         self.tracer = tracer
+        self.worker_timeout_seconds = worker_timeout_seconds
 
 
 def build_parallel_analysis_subgraph(
@@ -211,10 +214,14 @@ def build_parallel_analysis_subgraph(
             dataset_version=dataset_version,
             model="deterministic_tool",
         ) as sp:
+            worker_timeout = state.get(
+                "worker_timeout_seconds", tools.worker_timeout_seconds
+            )
             result, retries, err = execute_with_bounded_retry(
                 "profiling",
                 _op,
                 max_retries=max_retries,
+                timeout_seconds=worker_timeout,
             )
             sanitized = (
                 sanitize_schema_metadata(to_python_native(result))
@@ -272,6 +279,7 @@ def build_parallel_analysis_subgraph(
                     }
                 ],
                 errors=[to_python_native(err)] if err else [],
+                error_category=(err or {}).get("error_category") if err else None,
                 confidence=0.0,
                 correlation_id=corr_id,
             )
@@ -312,10 +320,14 @@ def build_parallel_analysis_subgraph(
             dataset_version=dataset_version,
             model="deterministic_tool",
         ) as sp:
+            worker_timeout = state.get(
+                "worker_timeout_seconds", tools.worker_timeout_seconds
+            )
             result, retries, err = execute_with_bounded_retry(
                 "eda",
                 _op,
                 max_retries=max_retries,
+                timeout_seconds=worker_timeout,
             )
             native_eda = to_python_native(result) if result is not None else None
             if native_eda is None:
@@ -356,6 +368,7 @@ def build_parallel_analysis_subgraph(
                     }
                 ],
                 errors=[to_python_native(err)] if err else [],
+                error_category=(err or {}).get("error_category") if err else None,
                 confidence=0.0,
                 correlation_id=corr_id,
             )
@@ -408,10 +421,14 @@ def build_parallel_analysis_subgraph(
             dataset_version=dataset_version,
             model="deterministic_tool",
         ) as sp:
+            worker_timeout = state.get(
+                "worker_timeout_seconds", tools.worker_timeout_seconds
+            )
             result, retries, err = execute_with_bounded_retry(
                 "anomaly_detection",
                 _op,
                 max_retries=max_retries,
+                timeout_seconds=worker_timeout,
             )
             native_anom = to_python_native(result) if result is not None else None
             if native_anom is None:
@@ -455,6 +472,7 @@ def build_parallel_analysis_subgraph(
                     }
                 ],
                 errors=[to_python_native(err)] if err else [],
+                error_category=(err or {}).get("error_category") if err else None,
                 confidence=0.0,
                 correlation_id=corr_id,
             )
@@ -539,10 +557,14 @@ def build_parallel_analysis_subgraph(
             dataset_version=dataset_version,
             model="offline_deterministic",
         ) as sp:
+            worker_timeout = state.get(
+                "worker_timeout_seconds", tools.worker_timeout_seconds
+            )
             envelope, retries, err = execute_with_bounded_retry(
                 "insights",
                 _op,
                 max_retries=max_retries,
+                timeout_seconds=worker_timeout,
             )
             if envelope is not None and envelope.evidence:
                 ev0 = envelope.evidence[0]
@@ -569,6 +591,7 @@ def build_parallel_analysis_subgraph(
                     }
                 ],
                 errors=[to_python_native(err)] if err else [],
+                error_category=(err or {}).get("error_category") if err else None,
                 confidence=0.0,
                 correlation_id=corr_id,
             )

@@ -228,3 +228,63 @@ class PlannerAgent:
             f"Unsupervised clustering dataset with {n_rows} samples "
             f"and {n_cols} features. No clear target column identified."
         )
+
+    def run_with_envelope(
+        self,
+        df: pd.DataFrame,
+        input_: PlannerInput,
+        *,
+        dataset_id: str = "",
+        dataset_version: int = 0,
+        session_id: str | None = None,
+        correlation_id: str | None = None,
+    ):
+        """Validate inputs, generate plan, and return an `AgentMessageEnvelope`."""
+        from app.orchestration.contracts import build_agent_envelope
+        from app.orchestration.retry_policy import classify_error_category
+
+        try:
+            if not isinstance(df, pd.DataFrame) or df.empty:
+                raise ValueError("PlannerAgent requires a non-empty pandas DataFrame")
+            if not isinstance(input_.file_path, str) or not input_.file_path.strip():
+                raise ValueError("PlannerInput.file_path must be a non-empty string")
+
+            out = self.plan(df, input_)
+            return build_agent_envelope(
+                agent_name="PlannerAgent",
+                task_id=f"plan:{input_.job_id}",
+                status="ok",
+                result=out.model_dump(),
+                evidence=[
+                    {
+                        "dataset_id": dataset_id,
+                        "dataset_version": int(dataset_version),
+                        **({"session_id": session_id} if session_id else {}),
+                        "task_type": out.task_type,
+                        "target_column": out.target_column,
+                        "step_count": len(out.recommended_steps),
+                    }
+                ],
+                errors=[],
+                confidence=1.0,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            cat = classify_error_category(exc)
+            return build_agent_envelope(
+                agent_name="PlannerAgent",
+                task_id=f"plan:{input_.job_id}",
+                status="failed",
+                result={},
+                evidence=[
+                    {
+                        "dataset_id": dataset_id,
+                        "dataset_version": int(dataset_version),
+                        **({"session_id": session_id} if session_id else {}),
+                    }
+                ],
+                errors=[{"error_type": type(exc).__name__, "message": str(exc)}],
+                error_category=cat,
+                confidence=0.0,
+                correlation_id=correlation_id,
+            )

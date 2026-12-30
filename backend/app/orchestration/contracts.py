@@ -60,6 +60,7 @@ class AgentMessageEnvelope(BaseModel):
     result: dict[str, Any] = Field(default_factory=dict)
     evidence: list[Any] = Field(default_factory=list)
     errors: list[Any] = Field(default_factory=list)
+    error_category: Optional[str] = None
     confidence: float
     correlation_id: str = Field(..., min_length=1)
     timestamp_ms: float = Field(
@@ -129,6 +130,7 @@ def build_agent_envelope(
     result: Optional[dict[str, Any]] = None,
     evidence: Optional[list[Any]] = None,
     errors: Optional[list[Any]] = None,
+    error_category: Optional[str] = None,
     confidence: float = 1.0,
     correlation_id: Optional[str] = None,
     timestamp_ms: Optional[float] = None,
@@ -142,6 +144,7 @@ def build_agent_envelope(
         result=result if result is not None else {},
         evidence=evidence if evidence is not None else [],
         errors=errors if errors is not None else [],
+        error_category=error_category,
         confidence=confidence,
         correlation_id=correlation_id or str(uuid.uuid4()),
         timestamp_ms=(

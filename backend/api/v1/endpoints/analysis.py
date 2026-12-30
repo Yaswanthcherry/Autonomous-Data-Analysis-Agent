@@ -56,16 +56,30 @@ async def start_analysis(
     return {"job_id": job.id, "status": "pending"}
 
 
+async def _get_authorized_job(
+    job_id: str,
+    db: AsyncSession,
+    current_user: User,
+) -> AnalysisJob:
+    result = await db.execute(select(AnalysisJob).where(AnalysisJob.id == job_id))
+    job = result.scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    ds_res = await db.execute(select(Dataset).where(Dataset.id == job.dataset_id))
+    dataset = ds_res.scalar_one_or_none()
+    if not dataset or dataset.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return job
+
+
 @router.get("/{job_id}/status")
 async def get_job_status(
     job_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(AnalysisJob).where(AnalysisJob.id == job_id))
-    job = result.scalar_one_or_none()
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = await _get_authorized_job(job_id, db, current_user)
     return {
         "job_id": job.id,
         "status": job.status,
@@ -81,6 +95,7 @@ async def get_results(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _get_authorized_job(job_id, db, current_user)
     result = await db.execute(
         select(AnalysisResult).where(AnalysisResult.job_id == job_id)
     )
@@ -94,6 +109,7 @@ async def get_charts(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _get_authorized_job(job_id, db, current_user)
     result = await db.execute(select(Chart).where(Chart.job_id == job_id))
     charts = result.scalars().all()
     return [
@@ -113,6 +129,7 @@ async def get_models(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _get_authorized_job(job_id, db, current_user)
     result = await db.execute(select(MLModel).where(MLModel.job_id == job_id))
     models_list = result.scalars().all()
     return [

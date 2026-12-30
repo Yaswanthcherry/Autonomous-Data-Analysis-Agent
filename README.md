@@ -513,6 +513,46 @@ Loader caching, dtype downcasting, chunked CSV streaming, version-scoped cache i
 
 Full benchmark report saved to `scratch/benchmark_day24_scalability.json`.
 
+## 🛡️ Day 25 — Advanced Agent Reliability (Track B)
+
+Deterministic reliability hardening across bounded worker timeouts, non-retryable fail-fast guards, unified worker envelopes, honest partial-failure aggregation, and backend HITL/ownership enforcement:
+
+### Reliability Enhancements
+- **Non-Retryable Denylist, Worker Timeouts & Error Categories ([retry_policy.py](backend/app/orchestration/retry_policy.py), [subgraphs.py](backend/app/orchestration/subgraphs.py))**: Evaluates `NON_RETRYABLE_EXCEPTIONS` (`NonRetryableNodeError`, `SecurityViolationError`, `PermissionError`, `ValueError`, `KeyError`, `TypeError`, `FileNotFoundError`) **before** `retryable_exceptions` so auth/validation/missing-file errors fail in 1 attempt instead of matching `OSError`. Enforces per-worker `timeout_seconds` (`WorkerTimeoutError`) across `execute_with_bounded_retry` and parallel subgraph branches (`worker_timeout_seconds=60.0`) with semantic `error_category` tagging (`timeout`, `auth_scope`, `validation`, `security_blocked`, `transient_io`, `execution_error`).
+- **Unified Worker Result Contracts ([contracts.py](backend/app/orchestration/contracts.py), [ml_agent.py](backend/agents/ml_agent.py), [visualization_agent.py](backend/agents/visualization_agent.py), [planner_agent.py](backend/agents/planner_agent.py), [report_agent.py](backend/agents/report_agent.py))**: Extended `AgentMessageEnvelope` with optional `error_category` and added `run_with_envelope(...)` methods with pre-execution input validation, `dataset_id` / `dataset_version` provenance, and structured `failed` envelopes on exceptions across all remaining workers.
+- **Partial-Failure Honesty & Backend HITL/Ownership Guards ([workflow.py](backend/app/orchestration/workflow.py), [analysis.py](backend/api/v1/endpoints/analysis.py))**: `_node_execute_read_only_analysis` reports `status="partial"` whenever AI fallback occurs due to `ai_err` (never masking failures as `"completed"`), `_node_execute_approved_action` verifies `approval_decision == "approved"` directly inside the node, and `/api/v1/analysis/{job_id}/*` (`status`, `results`, `charts`, `models`) enforces `Dataset.owner_id == current_user.id`.
+
+### Day 25 Reliability Benchmark (`python benchmark_day25_reliability.py`)
+| Reliability Check | Observed Result |
+| :--- | :--- |
+| Per-Worker Timeout Recovery (`0.05s` guard) | `timeout_probe` recovered on attempt `2` (`error_category="timeout"`) |
+| Non-Retryable Fail-Fast (`PermissionError`, `FileNotFoundError`, `ValueError`, `SecurityViolationError`) | `1` attempt each (`retryable=false`), categories `auth_scope` / `validation` / `security_blocked` |
+| Unified Worker Envelopes (`Planner`, `Visualization`, `ML`, `Report`) | `4/4` `ok` on valid inputs; invalid ML target returns `status="failed"`, `error_category="validation"` |
+| Partial vs. Total Failure Aggregation | Timed-out `eda` -> `status="partial"` (`degraded_partial`); `3/3` core failures -> `status="failed"` |
+| Backend HITL In-Node Guard | Rejected/missing approval raises `PermissionError` (`backend_hitl_in_node_guard_blocked=true`) |
+
+Full benchmark report saved to `scratch/benchmark_day25_reliability.json`.
+
+## 🔎 Day 26 — Advanced RAG Optimization: Dataset-Aware Retrieval (Track B)
+
+Zero-dependency hybrid dataset-aware retrieval (`BM25 + subword/word TF-IDF cosine + difflib fuzzy + Reciprocal Rank Fusion`) and strict pre-execution column validation across [dataset_retriever.py](backend/app/retrieval/dataset_retriever.py), [analysis_memory.py](backend/app/memory/analysis_memory.py), [fast_query_engine.py](backend/services/fast_query_engine.py), [ai_service.py](backend/services/ai_service.py), and [workflow.py](backend/app/orchestration/workflow.py):
+
+### Architecture & Fixes
+- **Hybrid Dataset-Aware Retriever ([dataset_retriever.py](backend/app/retrieval/dataset_retriever.py))**: Combines normalized Okapi BM25 (camelCase/snake_case splitting, plural stemming, domain synonyms/abbreviations, categorical top values, and column dictionary descriptions), sparse word/char n-gram TF-IDF cosine, and fuzzy edit distance via RRF across sanitized schema columns and `dataset_id` / `dataset_version`-scoped documentation/turn chunks—never dumping raw rows.
+- **Substring-Trap Fix & Invalid-Column Guard ([fast_query_engine.py](backend/services/fast_query_engine.py))**: Replaced naive substring matching (`"age"` matching inside `"average"`) with identifier-boundary matching + `resolve_best_column`, and added `validate_or_resolve_columns` pre-execution rejection with closest valid schema suggestions.
+- **Scoped Schema & History Context ([analysis_memory.py](backend/app/memory/analysis_memory.py), [ai_service.py](backend/services/ai_service.py))**: `AIService.answer_question` honors query-scoped `active_dataset` top-K schema slices and relevance-ranked `relevant_turns` instead of dropping dataset context or blindly slicing JSON at `3000` characters.
+
+### Day 26 Baseline vs. Tuned Benchmark (`python benchmark_day26_rag.py`)
+| Metric | Baseline (Legacy) | Tuned (Day 26 Hybrid RRF) |
+| :--- | :---: | :---: |
+| NL-to-Column Mapping (`12` exact/synonym/abbr/typo/trap cases) | `8.33%` (`1/12`) | `100.0%` (`12/12`) |
+| Invalid / Hallucinated Column Executions (`4` bad queries) | `4/4` (`fallback leak`) | `0/4` (`zero_invalid_column_executions=true`) |
+| Wide Schema Prompt Retention (`50` cols, trailing KPIs) | `false` (`10,065` -> blind `3K` cut) | `true` (`1,611` chars, top-`8` cols) |
+| Long-History Prior Turn Recall (`turn_0` + `0` cross-dataset leaks) | `false` (`[-5:]` miss) | `true` (`turn_0` top-1, zero leaks) |
+| Hybrid Retrieval Latency (`P50` / `P95`) | — | `78.332 ms` / `105.487 ms` |
+
+Full benchmark report saved to `scratch/benchmark_day26_rag.json`.
+
 ## 🌍 Deployment
 
 ### Development

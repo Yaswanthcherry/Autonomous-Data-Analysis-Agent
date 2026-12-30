@@ -15,6 +15,10 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from app.retrieval.dataset_retriever import (
+    resolve_best_column,
+    validate_or_resolve_columns,
+)
 from services.dataset_context_manager import DatasetContextManager
 from services.redis_cache import cache
 
@@ -125,14 +129,44 @@ def _dispatch(
     df: Optional[pd.DataFrame] = None,
 ) -> dict[str, Any]:
     q = question.strip().lower()
-    # Order matters — more specific handlers first to avoid over-matching by shape handler
-    handlers = [
-        _handle_group_analysis,  # NEW - must come before generic handlers
+    # Structural metadata queries never depend on a specific column target
+    structural_handlers = [
         _handle_columns,
         _handle_dtypes,
         _handle_missing,
         _handle_duplicates,
         _handle_memory,
+    ]
+    for handler in structural_handlers:
+        result = handler(q, meta)
+        if result is not None:
+            return result
+
+    # Pre-execution column validation: reject hallucinated/missing explicit column refs
+    cols = meta.get("columns") or []
+    if cols:
+        resolution = validate_or_resolve_columns(question, cols)
+        if not resolution.is_valid:
+            unknown = ", ".join(resolution.explicit_unknown_terms)
+            sugg = (
+                ", ".join(resolution.suggestions) if resolution.suggestions else "none"
+            )
+            return {
+                "answer": (
+                    f"Unknown or missing column reference `{unknown}` in dataset schema. "
+                    f"Closest valid columns: {sugg}."
+                ),
+                "data": {
+                    "invalid_columns": resolution.explicit_unknown_terms,
+                    "suggestions": resolution.suggestions,
+                    "matched_columns": resolution.matched_columns,
+                },
+                "requires_pipeline": False,
+            }
+
+    # Order matters — more specific analytical handlers before _handle_sample/_handle_shape
+    handlers = [
+        _handle_group_analysis,
         _handle_value_counts,
         _handle_unique,
         _handle_mean,
@@ -644,23 +678,26 @@ def _handle_describe(q: str, meta: dict) -> dict:
 
 def _extract_column(question: str, meta: dict) -> Optional[dict]:
     """
-    Try to find a column name mentioned in the question.
-    Checks exact match first, then substring match, case-insensitive.
+    Resolve a column name mentioned in `question` using word-boundary matching
+    followed by hybrid BM25 + TF-IDF + synonym/typo ranking (preventing substring traps).
     """
     q_lower = question.lower()
     columns = meta.get("columns", [])
+    if not columns:
+        return None
 
-    # Exact match
+    # 1. Whole-identifier boundary match (prevents e.g. 'age' matching 'average')
     for col in columns:
-        if col["name"].lower() in q_lower:
+        name = str(col.get("name", "")).lower()
+        if name and re.search(
+            rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", q_lower
+        ):
             return col
 
-    # Token match (handles "avg of Age" where Age is a column)
-    tokens = re.findall(r"\b\w+\b", q_lower)
-    for token in tokens:
-        for col in columns:
-            if col["name"].lower() == token:
-                return col
+    # 2. Hybrid synonym / normalized multi-word / typo fallback
+    best = resolve_best_column(question, columns)
+    if best is not None:
+        return best
 
     return None
 

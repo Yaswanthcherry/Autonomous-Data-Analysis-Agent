@@ -588,6 +588,13 @@ class AnalysisWorkflowRunner:
     def _node_execute_approved_action(
         self, state: AnalysisAgentState
     ) -> dict[str, Any]:
+        # Defense-in-depth backend HITL enforcement: never execute state-mutating
+        # or expensive actions unless an explicit human approval decision is set.
+        if state.get("approval_decision") != "approved":
+            raise PermissionError(
+                "Backend HITL enforcement: action requires approval_decision='approved'."
+            )
+
         session_id = state["session_id"]
         user_id = state.get("user_id")
         dataset_id = state.get("dataset_id") or "dataset"
@@ -987,13 +994,14 @@ class AnalysisWorkflowRunner:
             user_id=user_id,
         )
         return {
-            "status": "completed",
+            "status": "partial" if ai_err else "completed",
             "route": route,
             "answer": answer,
             "data": followup_ctx.get("last_result_data"),
             "charts": [],
             "node_errors": [to_python_native(ai_err)] if ai_err else [],
             "retry_events": to_python_native(load_retries + ai_retries),
+            "error": (ai_err or {}).get("message") if ai_err else None,
             "from_cache": False,
         }
 
@@ -1321,17 +1329,20 @@ class AnalysisWorkflowRunner:
     ) -> tuple[str, list[dict[str, Any]], Optional[dict[str, Any]]]:
         analysis_ctx = dict(state.get("analysis_context") or {})
         schema_summary = followup_ctx.get("schema_summary") or []
+        relevant_schema = followup_ctx.get("relevant_schema_summary") or schema_summary
         recent_turns = followup_ctx.get("recent_turns") or []
+        relevant_turns = followup_ctx.get("relevant_turns") or recent_turns
 
         # Merge compact dataset-aware session memory into AI context (never raw rows)
         enriched_context = {
             **analysis_ctx,
+            "relevant_turns": relevant_turns,
             "active_dataset": {
                 "dataset_id": followup_ctx.get("active_dataset_id"),
                 "version": followup_ctx.get("active_version", 0),
                 "rows": followup_ctx.get("row_count"),
                 "cols": followup_ctx.get("col_count"),
-                "schema": schema_summary,
+                "schema": relevant_schema,
                 "last_topic": followup_ctx.get("inherited_topic"),
                 "last_columns": followup_ctx.get("inherited_columns"),
             },
